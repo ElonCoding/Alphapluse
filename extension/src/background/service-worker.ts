@@ -9,6 +9,20 @@ import {
 } from "../types/market.ts";
 
 const domBuffer = new DomPriceBuffer();
+let domBufferHydrated = false;
+
+async function ensureDomBufferHydrated(): Promise<void> {
+  if (domBufferHydrated) return;
+  domBufferHydrated = true;
+  try {
+    const res = await chrome.storage.local.get(["domBufferState"]);
+    if (res.domBufferState) {
+      domBuffer.importState(res.domBufferState as Record<string, never>);
+    }
+  } catch {
+    // Ignore storage read errors
+  }
+}
 
 async function getSettings(): Promise<ExtensionSettings> {
   try {
@@ -38,6 +52,7 @@ function updateBadge(forecast: ForecastResult, tabId?: number): void {
 }
 
 async function handleAnalyzeChart(ctx: ChartContext, tabId?: number): Promise<ForecastResult> {
+  await ensureDomBufferHydrated();
   const settings = await getSettings();
   const fetched = await fetchPublicCandles({
     symbol: ctx.symbol,
@@ -47,6 +62,14 @@ async function handleAnalyzeChart(ctx: ChartContext, tabId?: number): Promise<Fo
     preferPublicFeed: settings.preferPublicFeed,
     domBuffer
   });
+
+  if (fetched.dataSource === "dom_fallback") {
+    try {
+      await chrome.storage.local.set({ domBufferState: domBuffer.exportState() });
+    } catch {
+      // Ignore storage write errors
+    }
+  }
 
   const features = extractFeatures(fetched.candles);
   const lastCandle = fetched.candles[fetched.candles.length - 1] ?? null;

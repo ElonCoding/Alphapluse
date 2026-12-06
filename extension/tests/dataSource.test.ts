@@ -11,6 +11,7 @@ import {
 describe("dataSource", () => {
   it("maps TradingView symbols and intervals to Binance Spot", () => {
     assert.equal(mapSymbolToBinance("BINANCE:BTCUSDT", "BINANCE"), "BTCUSDT");
+    assert.equal(mapSymbolToBinance("BINANCE:BTCUSDT.P", "BINANCE"), "BTCUSDT");
     assert.equal(mapSymbolToBinance("BTCUSD", "COINBASE"), "BTCUSDT");
     assert.equal(mapSymbolToBinance("NASDAQ:AAPL", "NASDAQ"), null);
     assert.equal(mapIntervalToBinance("60"), "1h");
@@ -56,7 +57,7 @@ describe("dataSource", () => {
     assert.equal(res.candles.length, 40);
   });
 
-  it("falls back to DomPriceBuffer for non-crypto symbols", async () => {
+  it("falls back to DomPriceBuffer for non-crypto symbols and survives export/import", async () => {
     const domBuffer = new DomPriceBuffer();
     const res = await fetchPublicCandles({
       symbol: "AAPL",
@@ -72,5 +73,20 @@ describe("dataSource", () => {
     assert.equal(res.dataQuality, "insufficient");
     assert.equal(res.candles.length, 1);
     assert.equal(res.candles[0]?.close, 225.5);
+
+    const restored = new DomPriceBuffer();
+    restored.importState(domBuffer.exportState());
+    const nextRes = await fetchPublicCandles({
+      symbol: "AAPL",
+      exchange: "NASDAQ",
+      interval: "5m",
+      lastPrice: 226.0,
+      preferPublicFeed: true,
+      domBuffer: restored,
+      nowMs: 1_700_000_060_000
+    });
+    assert.equal(nextRes.candles.length, 2);
+    assert.equal(nextRes.candles[0]?.isFinal, true);
+    assert.equal(nextRes.candles[1]?.close, 226.0);
   });
 });

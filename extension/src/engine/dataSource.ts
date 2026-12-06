@@ -72,7 +72,8 @@ export function mapSymbolToBinance(rawSymbol: string, exchange?: string): string
   const withoutPrefix = rawSymbol.includes(":")
     ? rawSymbol.split(":").pop() ?? rawSymbol
     : rawSymbol;
-  const cleaned = withoutPrefix.replace(/[^A-Za-z0-9]/g, "").toUpperCase();
+  const withoutPerpSuffix = withoutPrefix.replace(/\.(P|PERP)$/i, "");
+  const cleaned = withoutPerpSuffix.replace(/[^A-Za-z0-9]/g, "").toUpperCase();
 
   if (!cleaned || cleaned.length < 4) return null;
 
@@ -173,6 +174,24 @@ export class DomPriceBuffer {
   getCandles(key: string): Candle[] {
     return this.buckets.get(key) ?? [];
   }
+
+  exportState(): Record<string, Candle[]> {
+    const out: Record<string, Candle[]> = {};
+    for (const [k, v] of this.buckets.entries()) {
+      out[k] = v;
+    }
+    return out;
+  }
+
+  importState(state: Record<string, Candle[]> | null | undefined): void {
+    if (!state || typeof state !== "object") return;
+    const entries = Object.entries(state).slice(-12);
+    for (const [key, list] of entries) {
+      if (Array.isArray(list)) {
+        this.buckets.set(key, list.slice(-150));
+      }
+    }
+  }
 }
 
 export async function fetchPublicCandles(params: {
@@ -196,7 +215,11 @@ export async function fetchPublicCandles(params: {
     const url = `https://api.binance.com/api/v3/klines?symbol=${encodeURIComponent(binanceSymbol)}&interval=${encodeURIComponent(binanceInterval)}&limit=100`;
 
     try {
-      const resp = await fetchImpl(url);
+      const signal =
+        typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function"
+          ? AbortSignal.timeout(8000)
+          : undefined;
+      const resp = await fetchImpl(url, signal ? { signal } : undefined);
       if (resp.ok) {
         const json = await resp.json();
         const candles = parseBinanceKlines(json, now);
