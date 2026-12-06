@@ -23,12 +23,14 @@ abstainThresholdEl.addEventListener("input", () => {
 
 form.addEventListener("submit", async (e) => {
   e.preventDefault();
+  const stored = await chrome.storage.local.get(["settings"]);
+  const existing: ExtensionSettings = { ...DEFAULT_SETTINGS, ...(stored.settings ?? {}) };
   const next: ExtensionSettings = {
     overlayEnabled: overlayEnabledEl.checked,
     preferPublicFeed: preferPublicFeedEl.checked,
     abstainThreshold: Math.min(0.8, Math.max(0.45, Number(abstainThresholdEl.value))),
     refreshIntervalSec: Math.min(300, Math.max(10, Number(refreshIntervalSecEl.value) || 15)),
-    overlayPosition: null
+    overlayPosition: existing.overlayPosition ?? null
   };
   await chrome.storage.local.set({ settings: next });
   statusMsgEl.textContent = "Saved!";

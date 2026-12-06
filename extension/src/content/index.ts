@@ -12,6 +12,10 @@ let debounceTimer: number | null = null;
 const overlay = createOverlay({
   onRefresh: () => {
     void evaluateCurrentChart(true);
+  },
+  onPositionSave: (pos) => {
+    settings.overlayPosition = pos;
+    void chrome.storage.local.set({ settings }).catch(() => undefined);
   }
 });
 
@@ -22,6 +26,7 @@ async function loadSettings(): Promise<void> {
       settings = { ...DEFAULT_SETTINGS, ...res.settings };
     }
     overlay.setVisible(settings.overlayEnabled);
+    overlay.setPosition(settings.overlayPosition);
   } catch {
     // Ignore storage errors outside extension context
   }
@@ -32,13 +37,18 @@ async function evaluateCurrentChart(force = false): Promise<void> {
   currentContext = ctx;
 
   if (!ctx) {
+    lastContextKey = "";
+    currentForecast = null;
     overlay.render(null, null, false);
     return;
   }
 
   const key = `${ctx.exchange}:${ctx.symbol}:${ctx.interval}`;
-  if (force || key !== lastContextKey || !currentForecast) {
+  if (key !== lastContextKey) {
     lastContextKey = key;
+    currentForecast = null;
+    overlay.render(ctx, null, true);
+  } else if (force || !currentForecast) {
     overlay.render(ctx, currentForecast, true);
   }
 
@@ -46,14 +56,16 @@ async function evaluateCurrentChart(force = false): Promise<void> {
     const response = (await chrome.runtime.sendMessage({
       type: "ANALYZE_CHART",
       payload: ctx
-    })) as { forecast?: ForecastResult } | undefined;
+    })) as { forecast?: ForecastResult; error?: string } | undefined;
 
     if (response?.forecast) {
       currentForecast = response.forecast;
       overlay.render(ctx, currentForecast, false);
+    } else {
+      overlay.render(ctx, currentForecast, false, response?.error ?? "No forecast returned.");
     }
-  } catch {
-    overlay.render(ctx, currentForecast, false);
+  } catch (err) {
+    overlay.render(ctx, currentForecast, false, err instanceof Error ? err.message : "Extension worker unavailable.");
   }
 }
 
@@ -99,6 +111,7 @@ chrome.storage.onChanged.addListener((changes, area) => {
   if (area === "local" && changes.settings?.newValue) {
     settings = { ...DEFAULT_SETTINGS, ...changes.settings.newValue };
     overlay.setVisible(settings.overlayEnabled);
+    overlay.setPosition(settings.overlayPosition);
     scheduleRefreshLoop();
     void evaluateCurrentChart(true);
   }

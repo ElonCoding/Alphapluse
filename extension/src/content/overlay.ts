@@ -1,8 +1,14 @@
 import type { ChartContext, ForecastResult } from "../types/market.ts";
 
 export interface OverlayController {
-  render(context: ChartContext | null, forecast: ForecastResult | null, loading?: boolean): void;
+  render(
+    context: ChartContext | null,
+    forecast: ForecastResult | null,
+    loading?: boolean,
+    errorMsg?: string | null
+  ): void;
   setVisible(visible: boolean): void;
+  setPosition(pos: { x: number; y: number } | null): void;
   destroy(): void;
 }
 
@@ -92,7 +98,8 @@ export function createOverlay(options: {
   function render(
     context: ChartContext | null,
     forecast: ForecastResult | null,
-    loading = false
+    loading = false,
+    errorMsg: string | null = null
   ): void {
     body.replaceChildren();
 
@@ -110,8 +117,15 @@ export function createOverlay(options: {
     );
     body.appendChild(meta);
 
-    if (loading || !forecast) {
+    if (loading) {
       body.appendChild(el("div", "ap-note", "Analyzing finalized candles..."));
+      return;
+    }
+
+    if (!forecast) {
+      body.appendChild(
+        el("div", "ap-note", errorMsg || "Forecast unavailable. Click ↻ to retry.")
+      );
       return;
     }
 
@@ -193,9 +207,25 @@ export function createOverlay(options: {
     root.classList.toggle("ap-hidden", !visible);
   }
 
+  function setPosition(pos: { x: number; y: number } | null): void {
+    if (!pos) {
+      root.style.left = "";
+      root.style.top = "";
+      root.style.right = "";
+      return;
+    }
+    const maxW = Math.max(8, (window.innerWidth || 1200) - (root.offsetWidth || 268) - 8);
+    const maxH = Math.max(8, (window.innerHeight || 800) - (root.offsetHeight || 160) - 8);
+    const x = Math.max(8, Math.min(maxW, pos.x));
+    const y = Math.max(8, Math.min(maxH, pos.y));
+    root.style.left = `${x}px`;
+    root.style.top = `${y}px`;
+    root.style.right = "auto";
+  }
+
   function destroy(): void {
     root.remove();
   }
 
-  return { render, setVisible, destroy };
+  return { render, setVisible, setPosition, destroy };
 }
