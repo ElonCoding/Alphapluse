@@ -2,7 +2,7 @@ export type DirectionSignal = "UP" | "DOWN" | "NEUTRAL";
 
 export type DataQualityStatus = "healthy" | "degraded" | "stale" | "insufficient";
 
-export type DataSourceKind = "binance_public" | "dom_fallback" | "synthetic_demo";
+export type DataSourceKind = "binance_public" | "yahoo_public" | "dom_fallback" | "synthetic_demo";
 
 export interface Candle {
   openTime: number; // UTC ms

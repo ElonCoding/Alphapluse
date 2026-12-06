@@ -9,7 +9,9 @@
   ],
   "host_permissions": [
     "https://*.tradingview.com/*",
-    "https://api.binance.com/*"
+    "https://api.binance.com/*",
+    "https://query1.finance.yahoo.com/*",
+    "https://query2.finance.yahoo.com/*"
   ],
   "action": {
     "default_popup": "popup/popup.html",
