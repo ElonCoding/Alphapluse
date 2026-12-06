@@ -1,4 +1,5 @@
 import type {
+  Candle,
   DataQualityStatus,
   DataSourceKind,
   DirectionSignal,
@@ -7,13 +8,18 @@ import type {
   ForecastResult,
   ModelWeights
 } from "../types/market.ts";
+import { scaleFeatures } from "./features.ts";
+import { predictKnnEuclidean } from "./knn.ts";
 import defaultWeights from "./weights.json" with { type: "json" };
+
+export { scaleFeatures };
 
 export interface PredictInput {
   symbol: string;
   exchange: string;
   interval: string;
   features: FeatureVector | null;
+  candles?: readonly Candle[];
   candleCount: number;
   lastCandleTime: number | null;
   freshnessMs: number;
@@ -36,21 +42,6 @@ const FEATURE_LABELS: Record<keyof FeatureVector, string> = {
   realizedVol12: "Realized vol (12)",
   volumeZ20: "Volume Z-score"
 };
-
-export function scaleFeatures(f: FeatureVector): Record<keyof FeatureVector, number> {
-  return {
-    logReturn1: f.logReturn1 * 100,
-    logReturn3: f.logReturn3 * 100,
-    logReturn6: f.logReturn6 * 100,
-    emaFastSlowSpread: f.emaFastSlowSpread * 100,
-    rsi14: (f.rsi14 - 50) / 25,
-    macdHistogram: f.macdHistogram * 100,
-    atrNormalized: f.atrNormalized * 100,
-    bollingerZ: f.bollingerZ,
-    realizedVol12: f.realizedVol12 * 100,
-    volumeZ20: f.volumeZ20
-  };
-}
 
 function softmax3(zUp: number, zDown: number, zFlat = 0): { up: number; down: number; flat: number } {
   const maxZ = Math.max(zUp, zDown, zFlat);
@@ -135,7 +126,17 @@ export function predictDirection(input: PredictInput): ForecastResult {
     });
   }
 
-  const probs = softmax3(zUp, zDown, 0);
+  const linearProbs = softmax3(zUp, zDown, 0);
+  const knn = input.candles ? predictKnnEuclidean(input.candles, input.features) : null;
+
+  const probs = knn
+    ? {
+        up: 0.55 * linearProbs.up + 0.45 * knn.pUp,
+        down: 0.55 * linearProbs.down + 0.45 * knn.pDown,
+        flat: 0.55 * linearProbs.flat + 0.45 * knn.pFlat
+      }
+    : linearProbs;
+
   const topProb = Math.max(probs.up, probs.down);
   const margin = Math.abs(probs.up - probs.down);
 
@@ -150,9 +151,9 @@ export function predictDirection(input: PredictInput): ForecastResult {
     signal = probs.up > probs.down ? "UP" : "DOWN";
   }
 
-  const contributions: FeatureContribution[] = rawContribs
+  const baseContributions: FeatureContribution[] = rawContribs
     .sort((a, b) => Math.abs(b.net) - Math.abs(a.net))
-    .slice(0, 3)
+    .slice(0, knn ? 2 : 3)
     .map((c) => ({
       feature: c.key,
       label: FEATURE_LABELS[c.key],
@@ -160,8 +161,27 @@ export function predictDirection(input: PredictInput): ForecastResult {
       value: c.rawVal
     }));
 
+  const contributions: FeatureContribution[] = knn
+    ? [
+        ...baseContributions,
+        {
+          feature: "knnEuclidean",
+          label: `kNN Euclidean (k=${knn.neighborCount})`,
+          impact:
+            knn.pUp - knn.pDown > 0.08
+              ? "bullish"
+              : knn.pDown - knn.pUp > 0.08
+              ? "bearish"
+              : "neutral",
+          value: knn.pUp - knn.pDown
+        }
+      ]
+    : baseContributions;
+
   const vol = Math.max(input.features.realizedVol12, input.features.atrNormalized * 0.5);
-  const expectedReturn = (probs.up - probs.down) * vol * 1.5;
+  const expectedReturn = knn
+    ? 0.55 * ((linearProbs.up - linearProbs.down) * vol * 1.5) + 0.45 * knn.expectedReturn
+    : (probs.up - probs.down) * vol * 1.5;
 
   return {
     forecastId,
@@ -181,7 +201,7 @@ export function predictDirection(input: PredictInput): ForecastResult {
     candleCount: input.candleCount,
     lastCandleTime: input.lastCandleTime,
     freshnessMs: input.freshnessMs,
-    modelName: weights.modelName,
+    modelName: knn ? `${weights.modelName}+knn` : weights.modelName,
     modelVersion: weights.modelVersion,
     contributions,
     generatedAt: now

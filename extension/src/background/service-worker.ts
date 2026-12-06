@@ -79,6 +79,7 @@ async function handleAnalyzeChart(ctx: ChartContext, tabId?: number): Promise<Fo
     exchange: ctx.exchange,
     interval: ctx.interval,
     features,
+    candles: fetched.candles,
     candleCount: fetched.candles.length,
     lastCandleTime: lastCandle ? lastCandle.closeTime : null,
     freshnessMs: fetched.freshnessMs,

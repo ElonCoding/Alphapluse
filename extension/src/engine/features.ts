@@ -70,3 +70,22 @@ export function extractFeatures(candles: readonly Candle[]): FeatureVector | nul
     volumeZ20: volumeZScore(volumes, 20)
   };
 }
+
+/**
+ * Scales a FeatureVector into comparable standardized units for both
+ * linear softmax scoring and Euclidean kNN distance calculations.
+ */
+export function scaleFeatures(f: FeatureVector): Record<keyof FeatureVector, number> {
+  return {
+    logReturn1: f.logReturn1 * 100,
+    logReturn3: f.logReturn3 * 100,
+    logReturn6: f.logReturn6 * 100,
+    emaFastSlowSpread: f.emaFastSlowSpread * 100,
+    rsi14: (f.rsi14 - 50) / 25,
+    macdHistogram: f.macdHistogram * 100,
+    atrNormalized: f.atrNormalized * 100,
+    bollingerZ: f.bollingerZ,
+    realizedVol12: f.realizedVol12 * 100,
+    volumeZ20: f.volumeZ20
+  };
+}
