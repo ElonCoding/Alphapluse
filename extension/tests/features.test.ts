@@ -50,7 +50,7 @@ describe("extractFeatures", () => {
 
   it("extracts finite features on valid uptrend series", () => {
     const features = extractFeatures(makeCandles(40, 0.8));
-    assert.ok(features !== null);
+    if (!features) assert.fail("Expected FeatureVector");
     assert.ok(features.logReturn1 > 0);
     assert.ok(features.emaFastSlowSpread > 0);
     assert.ok(features.rsi14 > 70);

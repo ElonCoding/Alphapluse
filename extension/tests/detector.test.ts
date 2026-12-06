@@ -51,7 +51,7 @@ describe("TradingView detector", () => {
     };
 
     const ctx = detectChartFromDocument(mockDoc, 1_700_000_000_000);
-    assert.ok(ctx !== null);
+    if (!ctx) assert.fail("Expected ChartContext");
     assert.equal(ctx.symbol, "BTCUSDT");
     assert.equal(ctx.exchange, "BINANCE");
     assert.equal(ctx.interval, "15m");
