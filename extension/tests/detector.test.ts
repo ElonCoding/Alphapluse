@@ -123,4 +123,56 @@ describe("TradingView detector", () => {
     };
     assert.equal(detectChartFromDocument(emptyDoc), null);
   });
+
+  it("preserves spaced slash pairs and prefers title ticker over verbose legend title", () => {
+    const spacedSlashDoc: DocumentLike = {
+      title: "BTC/USDT 91,000.00 — TradingView",
+      location: { href: "https://www.tradingview.com/chart/", search: "" },
+      querySelector(sel: string) {
+        if (sel === "#header-toolbar-symbol-search") return { textContent: "BTC / USDT" };
+        return null;
+      }
+    };
+    const ctx1 = detectChartFromDocument(spacedSlashDoc, 1_700_000_000_000);
+    assert.equal(ctx1?.symbol, "BTC/USDT");
+
+    const legendFallbackDoc: DocumentLike = {
+      title: "NVDA 142.50 ▲ +1.8% — TradingView",
+      location: { href: "https://www.tradingview.com/chart/", search: "" },
+      querySelector(sel: string) {
+        if (sel === "[data-name='legend-source-title']") return { textContent: "NVIDIA Corporation" };
+        return null;
+      }
+    };
+    const ctx2 = detectChartFromDocument(legendFallbackDoc, 1_700_000_000_000);
+    assert.equal(ctx2?.symbol, "NVDA");
+  });
+
+  it("extracts parenthesized tickers, /symbols/EXCHANGE-SYMBOL/ paths, and spaced index names", () => {
+    const parenTitleDoc: DocumentLike = {
+      title: "Apple Inc (AAPL) 225.10 — TradingView",
+      location: { href: "https://www.tradingview.com/chart/", search: "" },
+      querySelector: () => null
+    };
+    assert.equal(detectChartFromDocument(parenTitleDoc)?.symbol, "AAPL");
+
+    const symbolPageDoc: DocumentLike = {
+      title: "Reliance Stock Price — TradingView",
+      location: { href: "https://www.tradingview.com/symbols/NSE-RELIANCE/", search: "" },
+      querySelector: () => null
+    };
+    const symCtx = detectChartFromDocument(symbolPageDoc);
+    assert.equal(symCtx?.exchange, "NSE");
+    assert.equal(symCtx?.symbol, "RELIANCE");
+
+    const spacedIndexDoc: DocumentLike = {
+      title: "US 500 5900 — TradingView",
+      location: { href: "https://www.tradingview.com/chart/", search: "" },
+      querySelector(sel: string) {
+        if (sel === "#header-toolbar-symbol-search") return { textContent: "S&P 500" };
+        return null;
+      }
+    };
+    assert.equal(detectChartFromDocument(spacedIndexDoc)?.symbol, "SPX");
+  });
 });

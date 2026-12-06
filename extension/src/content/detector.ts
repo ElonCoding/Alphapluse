@@ -68,8 +68,9 @@ export function parseTradingViewTitle(title: string): {
   const tokens = stripped.split(/[\s·]+/).filter(Boolean);
   for (let i = 0; i < tokens.length; i++) {
     const tok = tokens[i]!;
-    if (!symbol && /^[A-Z0-9._-]+:[A-Z0-9._/-]+$/i.test(tok)) {
-      const [ex, sym] = tok.split(":");
+    const unparen = tok.startsWith("(") && tok.endsWith(")") ? tok.slice(1, -1) : tok;
+    if (!symbol && /^[A-Z0-9._-]+:[A-Z0-9._/!-]+$/i.test(unparen)) {
+      const [ex, sym] = unparen.split(":");
       exchange = ex ? ex.toUpperCase() : null;
       symbol = sym ? sym.toUpperCase() : null;
       continue;
@@ -78,8 +79,12 @@ export function parseTradingViewTitle(title: string): {
       symbol = tok;
       continue;
     }
-    if (!symbol && ((i === 0 && /^[A-Z]$/.test(tok)) || /^[A-Z][A-Z0-9._/-]{1,14}$/.test(tok))) {
-      symbol = tok.toUpperCase();
+    if (
+      !symbol &&
+      !/^(\d+[mhdw]|1D|1W|D|W)$/i.test(unparen) &&
+      ((i === 0 && /^[A-Z]$/.test(tok)) || /^[A-Z][A-Z0-9._/!-]{1,14}$/.test(unparen))
+    ) {
+      symbol = unparen.toUpperCase();
       continue;
     }
     if (lastPrice === null && /^[\d,]+(\.\d+)?$/.test(tok)) {
@@ -106,13 +111,19 @@ function pickFirstText(doc: DocumentLike, selectors: string[]): string | null {
 
 export function detectChartFromDocument(doc: DocumentLike, nowMs = Date.now()): ChartContext | null {
   const urlParams = new URLSearchParams(doc.location.search);
-  const urlSymbol = urlParams.get("symbol");
+  const pathSymbolMatch = doc.location.href.match(/\/symbols\/([A-Z0-9_]+)-([A-Z0-9._!-]+)/i);
+  const urlSymbol =
+    urlParams.get("symbol") ??
+    (pathSymbolMatch ? `${pathSymbolMatch[1]}:${pathSymbolMatch[2]}` : null);
   const urlInterval = urlParams.get("interval");
 
   const headerSymbolText = pickFirstText(doc, [
     "#header-toolbar-symbol-search",
+    "[data-qa-id='symbol-header']"
+  ]);
+
+  const legendSymbolText = pickFirstText(doc, [
     "[data-name='legend-source-title']",
-    "[data-qa-id='symbol-header']",
     ".titleWrapper-l31H9iuA"
   ]);
 
@@ -131,9 +142,8 @@ export function detectChartFromDocument(doc: DocumentLike, nowMs = Date.now()): 
 
   const titleParsed = parseTradingViewTitle(doc.title);
 
-  // Prefer live DOM / live document.title over URL query params, because TradingView's
-  // SPA updates the DOM and title on chart switches without always updating ?symbol= / ?interval=.
-  let rawSymbol = headerSymbolText ?? titleParsed.symbol ?? urlSymbol;
+  // Prefer live header ticker and live document.title over legend description text or stale URL query params.
+  let rawSymbol = headerSymbolText ?? titleParsed.symbol ?? legendSymbolText ?? urlSymbol;
   if (!rawSymbol) return null;
 
   rawSymbol = rawSymbol.trim().toUpperCase();
@@ -146,13 +156,16 @@ export function detectChartFromDocument(doc: DocumentLike, nowMs = Date.now()): 
     symbol = parts[1] || symbol;
   } else if (urlSymbol && urlSymbol.includes(":")) {
     const [urlEx, urlSym] = urlSymbol.trim().toUpperCase().split(":");
-    if (urlEx && urlSym && urlSym === symbol.split(/\s+/)[0]) {
+    if (urlEx && urlSym && urlSym === symbol.replace(/\s*\/\s*/g, "/").split(/\s+/)[0]) {
       exchange = urlEx;
     }
   }
 
-  // Clean non-symbol trailing text if header selector captured extra words
-  symbol = symbol.split(/\s+/)[0] ?? symbol;
+  // Preserve slash-separated pairs like "BTC / USDT" and common spaced index names before trimming trailing words
+  const compactSpacedIndex = symbol
+    .replace(/^S&P\s*500\b/, "SPX")
+    .replace(/^(US|UK|DE|JP|HK)\s+(30|40|50|100|225|500|2000)\b/, "$1$2");
+  symbol = compactSpacedIndex.replace(/\s*\/\s*/g, "/").split(/\s+/)[0] ?? compactSpacedIndex;
   if (!symbol || symbol.length < 1) return null;
 
   const interval = normalizeInterval(headerIntervalText ?? titleParsed.interval ?? urlInterval);
