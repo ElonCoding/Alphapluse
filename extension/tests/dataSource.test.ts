@@ -4,8 +4,12 @@ import {
   DomPriceBuffer,
   fetchPublicCandles,
   mapIntervalToBinance,
+  mapIntervalToYahoo,
   mapSymbolToBinance,
-  parseBinanceKlines
+  mapSymbolToYahoo,
+  parseBinanceKlines,
+  parseYahooChart,
+  resampleCandles
 } from "../src/engine/dataSource.ts";
 
 describe("dataSource", () => {
@@ -57,14 +61,252 @@ describe("dataSource", () => {
     assert.equal(res.candles.length, 40);
   });
 
-  it("falls back to DomPriceBuffer for non-crypto symbols and survives export/import", async () => {
+  it("maps stocks, forex, indices, futures, and crypto to Yahoo Finance symbols", () => {
+    assert.equal(mapSymbolToYahoo("NVDA", "UNKNOWN"), "NVDA");
+    assert.equal(mapSymbolToYahoo("NASDAQ:AAPL", "NASDAQ"), "AAPL");
+    assert.equal(mapSymbolToYahoo("BRK.B", "NYSE"), "BRK-B");
+    assert.equal(mapSymbolToYahoo("RELIANCE", "NSE"), "RELIANCE.NS");
+    assert.equal(mapSymbolToYahoo("EURUSD", "FX"), "EURUSD=X");
+    assert.equal(mapSymbolToYahoo("USDJPY", "UNKNOWN"), "USDJPY=X");
+    assert.equal(mapSymbolToYahoo("SPX", "SP"), "^GSPC");
+    assert.equal(mapSymbolToYahoo("NIFTY", "NSE"), "^NSEI");
+    assert.equal(mapSymbolToYahoo("XAUUSD", "OANDA"), "GC=F");
+    assert.equal(mapSymbolToYahoo("ES1!", "CME"), "ES=F");
+    assert.equal(mapSymbolToYahoo("ES2!", "CME"), "ES=F");
+    assert.equal(mapSymbolToYahoo("BTCUSDT", "BINANCE"), "BTC-USD");
+    assert.equal(mapSymbolToYahoo("ETHBTC", "BINANCE"), "ETH-BTC");
+    assert.equal(mapIntervalToYahoo("45m").interval, "15m");
+    assert.equal(mapIntervalToYahoo("45m").targetBarMs, 2_700_000);
+    assert.equal(mapIntervalToYahoo("3h").interval, "60m");
+    assert.equal(mapIntervalToYahoo("3h").targetBarMs, 10_800_000);
+    assert.equal(mapIntervalToYahoo("4h").interval, "60m");
+    assert.equal(mapIntervalToYahoo("4h").targetBarMs, 14_400_000);
+  });
+
+  it("parses Yahoo chart JSON, skips null bars, and resamples 60m to 4h", () => {
+    const now = 1_700_000_000_000;
+    const baseSec = Math.floor((now - 16 * 3_600_000) / 14_400_000) * 14_400;
+    const timestamps = Array.from({ length: 8 }, (_, i) => baseSec + i * 3600);
+    const closes = [100, 102, null, 104, 105, 103, 106, 108];
+    const raw = {
+      chart: {
+        result: [
+          {
+            timestamp: timestamps,
+            indicators: {
+              quote: [
+                {
+                  open: closes.map((c) => (c === null ? null : c - 1)),
+                  high: closes.map((c) => (c === null ? null : c + 2)),
+                  low: closes.map((c) => (c === null ? null : c - 2)),
+                  close: closes,
+                  volume: closes.map((c) => (c === null ? null : 1000))
+                }
+              ]
+            }
+          }
+        ]
+      }
+    };
+
+    const resampled = parseYahooChart(raw, 3_600_000, 14_400_000, now);
+    assert.equal(resampled.length, 2);
+    assert.equal(resampled[0]?.open, 99);
+    assert.equal(resampled[0]?.close, 104);
+    assert.equal(resampled[0]?.volume, 3000);
+    assert.equal(resampled[0]?.isFinal, true);
+
+    const direct = resampleCandles([], 14_400_000, now);
+    assert.equal(direct.length, 0);
+  });
+
+  it("fetches Yahoo Finance candles for stocks/markets even with UNKNOWN exchange and weekend gap", async () => {
+    const now = 1_700_000_000_000;
+    // Simulate weekend: last finalized candle was 36 hours ago
+    const lastOpenSec = Math.floor((now - 36 * 3_600_000) / 1000);
+    const count = 45;
+    const timestamps = Array.from({ length: count }, (_, i) => lastOpenSec - (count - 1 - i) * 300);
+    const prices = Array.from({ length: count }, (_, i) => 180 + i * 0.25);
+
+    const mockFetch = (async (url: string | URL | Request) => {
+      const u = String(url);
+      assert.ok(u.includes("query1.finance.yahoo.com/v8/finance/chart/NVDA"));
+      return new Response(
+        JSON.stringify({
+          chart: {
+            result: [
+              {
+                timestamp: timestamps,
+                indicators: {
+                  quote: [
+                    {
+                      open: prices,
+                      high: prices.map((p) => p + 0.5),
+                      low: prices.map((p) => p - 0.5),
+                      close: prices,
+                      volume: prices.map(() => 50000)
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        }),
+        { status: 200 }
+      );
+    }) as unknown as typeof fetch;
+
+    const res = await fetchPublicCandles({
+      symbol: "NVDA",
+      exchange: "UNKNOWN",
+      interval: "5m",
+      lastPrice: 191,
+      preferPublicFeed: true,
+      domBuffer: new DomPriceBuffer(),
+      fetchFn: mockFetch,
+      nowMs: now
+    });
+
+    assert.equal(res.dataSource, "yahoo_public");
+    assert.equal(res.dataQuality, "degraded");
+    assert.equal(res.candles.length, 45);
+    assert.ok(res.candles.every((c) => c.isFinal));
+  });
+
+  it("falls back to Yahoo search when direct symbol lookup returns 404", async () => {
+    const now = 1_700_000_000_000;
+    const count = 40;
+    const baseSec = Math.floor((now - count * 300_000) / 1000);
+    const timestamps = Array.from({ length: count }, (_, i) => baseSec + i * 300);
+    const prices = Array.from({ length: count }, (_, i) => 2500 + i);
+
+    const mockFetch = (async (url: string | URL | Request) => {
+      const u = String(url);
+      if (u.includes("/v8/finance/chart/RELIANCE?")) {
+        return new Response("Not found", { status: 404 });
+      }
+      if (u.includes("/v1/finance/search?q=RELIANCE")) {
+        return new Response(
+          JSON.stringify({ quotes: [{ symbol: "RELIANCE.NS", exchange: "NSI" }] }),
+          { status: 200 }
+        );
+      }
+      if (u.includes("/v8/finance/chart/RELIANCE.NS")) {
+        return new Response(
+          JSON.stringify({
+            chart: {
+              result: [
+                {
+                  timestamp: timestamps,
+                  indicators: {
+                    quote: [
+                      {
+                        open: prices,
+                        high: prices,
+                        low: prices,
+                        close: prices,
+                        volume: prices.map(() => 1000)
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          }),
+          { status: 200 }
+        );
+      }
+      return new Response("Unexpected", { status: 500 });
+    }) as unknown as typeof fetch;
+
+    const res = await fetchPublicCandles({
+      symbol: "RELIANCE",
+      exchange: "UNKNOWN",
+      interval: "5m",
+      lastPrice: 2540,
+      preferPublicFeed: true,
+      domBuffer: new DomPriceBuffer(),
+      fetchFn: mockFetch,
+      nowMs: now
+    });
+
+    assert.equal(res.dataSource, "yahoo_public");
+    assert.equal(res.dataQuality, "healthy");
+    assert.equal(res.candles.length, 40);
+  });
+
+  it("fails over Yahoo search to query2 and prefers matching exchange suffix", async () => {
+    const now = 1_700_000_000_000;
+    const count = 40;
+    const baseSec = Math.floor((now - count * 300_000) / 1000);
+    const timestamps = Array.from({ length: count }, (_, i) => baseSec + i * 300);
+    const prices = Array.from({ length: count }, (_, i) => 1500 + i);
+
+    const mockFetch = (async (url: string | URL | Request) => {
+      const u = String(url);
+      if (u.includes("/v8/finance/chart/BP?")) {
+        return new Response("Not found", { status: 404 });
+      }
+      if (u.includes("query1.finance.yahoo.com/v1/finance/search")) {
+        return new Response("Rate limited", { status: 429 });
+      }
+      if (u.includes("query2.finance.yahoo.com/v1/finance/search")) {
+        return new Response(
+          JSON.stringify({ quotes: [{ symbol: "BP" }, { symbol: "BP.L" }] }),
+          { status: 200 }
+        );
+      }
+      if (u.includes("/v8/finance/chart/BP.L")) {
+        return new Response(
+          JSON.stringify({
+            chart: {
+              result: [
+                {
+                  timestamp: timestamps,
+                  indicators: {
+                    quote: [
+                      {
+                        open: prices,
+                        high: prices,
+                        low: prices,
+                        close: prices,
+                        volume: prices.map(() => 1000)
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          }),
+          { status: 200 }
+        );
+      }
+      return new Response("Unexpected", { status: 500 });
+    }) as unknown as typeof fetch;
+
+    const res = await fetchPublicCandles({
+      symbol: "BP",
+      exchange: "LSE",
+      interval: "5m",
+      lastPrice: 1540,
+      preferPublicFeed: true,
+      domBuffer: new DomPriceBuffer(),
+      fetchFn: mockFetch,
+      nowMs: now
+    });
+
+    assert.equal(res.dataSource, "yahoo_public");
+    assert.equal(res.candles.length, 40);
+  });
+
+  it("falls back to DomPriceBuffer when public feeds are disabled or unavailable and survives export/import", async () => {
     const domBuffer = new DomPriceBuffer();
     const res = await fetchPublicCandles({
       symbol: "AAPL",
       exchange: "NASDAQ",
       interval: "5m",
       lastPrice: 225.5,
-      preferPublicFeed: true,
+      preferPublicFeed: false,
       domBuffer,
       nowMs: 1_700_000_000_000
     });
@@ -81,7 +323,7 @@ describe("dataSource", () => {
       exchange: "NASDAQ",
       interval: "5m",
       lastPrice: 226.0,
-      preferPublicFeed: true,
+      preferPublicFeed: false,
       domBuffer: restored,
       nowMs: 1_700_000_060_000
     });
