@@ -1,0 +1,16 @@
+{
+  "name": "@alphapulse/extension",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Zero-cost Manifest V3 browser extension for TradingView chart auto-detection and directional AI/ML overlay",
+  "scripts": {
+    "build": "node build.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test tests/*.test.ts"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.0",
+    "typescript": "^5.7.3"
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "name": "alphapulse",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Free, open-source quantitative market intelligence & TradingView overlay browser extension",
+  "scripts": {
+    "build:ext": "npm --prefix extension run build",
+    "test:ext": "npm --prefix extension test",
+    "typecheck:ext": "npm --prefix extension run typecheck",
+    "test:research": "python -m unittest discover -s research/tests -p \"test_*.py\" -v",
+    "test": "npm run test:ext && npm run test:research"
+  }
+}
