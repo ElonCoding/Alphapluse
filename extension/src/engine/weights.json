@@ -1,0 +1,32 @@
+{
+  "modelName": "alphapulse_logreg_v1",
+  "modelVersion": "0.1.0",
+  "featureVersion": "1.0.0",
+  "biasUp": -0.15,
+  "biasDown": -0.15,
+  "defaultAbstainThreshold": 0.52,
+  "weightsUp": {
+    "logReturn1": 0.22,
+    "logReturn3": 0.28,
+    "logReturn6": 0.18,
+    "emaFastSlowSpread": 0.48,
+    "rsi14": 0.35,
+    "macdHistogram": 0.42,
+    "atrNormalized": -0.05,
+    "bollingerZ": 0.14,
+    "realizedVol12": -0.08,
+    "volumeZ20": 0.16
+  },
+  "weightsDown": {
+    "logReturn1": -0.22,
+    "logReturn3": -0.28,
+    "logReturn6": -0.18,
+    "emaFastSlowSpread": -0.48,
+    "rsi14": -0.35,
+    "macdHistogram": -0.42,
+    "atrNormalized": -0.05,
+    "bollingerZ": -0.14,
+    "realizedVol12": -0.08,
+    "volumeZ20": 0.08
+  }
+}
