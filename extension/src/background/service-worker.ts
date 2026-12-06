@@ -3,25 +3,29 @@ import { extractFeatures } from "../engine/features.ts";
 import { predictDirection } from "../engine/model.ts";
 import {
   DEFAULT_SETTINGS,
+  type Candle,
   type ChartContext,
   type ExtensionSettings,
   type ForecastResult
 } from "../types/market.ts";
 
 const domBuffer = new DomPriceBuffer();
-let domBufferHydrated = false;
+let hydrationPromise: Promise<void> | null = null;
 
 async function ensureDomBufferHydrated(): Promise<void> {
-  if (domBufferHydrated) return;
-  domBufferHydrated = true;
-  try {
-    const res = await chrome.storage.local.get(["domBufferState"]);
-    if (res.domBufferState) {
-      domBuffer.importState(res.domBufferState as Record<string, never>);
-    }
-  } catch {
-    // Ignore storage read errors
+  if (!hydrationPromise) {
+    hydrationPromise = chrome.storage.local
+      .get(["domBufferState"])
+      .then((res) => {
+        if (res.domBufferState) {
+          domBuffer.importState(res.domBufferState as Record<string, Candle[]>);
+        }
+      })
+      .catch(() => {
+        // Ignore storage read errors
+      });
   }
+  await hydrationPromise;
 }
 
 async function getSettings(): Promise<ExtensionSettings> {
@@ -64,6 +68,11 @@ async function handleAnalyzeChart(ctx: ChartContext, tabId?: number): Promise<Fo
   });
 
   if (fetched.dataSource === "dom_fallback") {
+    if (settings.preferPublicFeed) {
+      console.warn(
+        `[AlphaPulse] Public feed unavailable for ${ctx.exchange}:${ctx.symbol} (${ctx.interval}); using dom_fallback (${fetched.candles.length} bars).`
+      );
+    }
     try {
       await chrome.storage.local.set({ domBufferState: domBuffer.exportState() });
     } catch {

@@ -59,6 +59,7 @@ describe("predictDirection", () => {
     });
     assert.equal(insuff.abstained, true);
     assert.equal(insuff.signal, "NEUTRAL");
+    assert.match(insuff.abstainReason ?? "", /5\/30 bars/);
   });
 
   it("predicts UP on strong bullish features and DOWN on strong bearish features", () => {

@@ -82,6 +82,8 @@ export function predictDirection(input: PredictInput): ForecastResult {
     const reason =
       input.dataQuality === "stale"
         ? "Market data is stale; forecast suppressed."
+        : input.dataSource === "dom_fallback"
+        ? `Collecting live DOM prices (${input.candleCount}/30 bars; public feed unavailable).`
         : "Insufficient finalized candles to compute features.";
     return {
       forecastId,
