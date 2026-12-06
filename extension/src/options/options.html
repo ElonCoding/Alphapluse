@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>AlphaPulse Settings</title>
+    <link rel="stylesheet" href="options.css" />
+  </head>
+  <body>
+    <main class="container">
+      <h1>AlphaPulse Settings</h1>
+      <p class="subtitle">
+        100% free &amp; open-source client-side directional overlay for TradingView. No API keys required.
+      </p>
+
+      <form id="settings-form" class="card">
+        <label class="field-row">
+          <span>Enable TradingView chart overlay</span>
+          <input id="overlayEnabled" type="checkbox" />
+        </label>
+
+        <label class="field-row">
+          <span>Use free public Binance Spot klines (crypto symbols)</span>
+          <input id="preferPublicFeed" type="checkbox" />
+        </label>
+
+        <label class="field-col">
+          <span>Abstention confidence threshold (<strong id="abstainVal">52%</strong>)</span>
+          <input id="abstainThreshold" type="range" min="0.45" max="0.75" step="0.01" />
+        </label>
+
+        <label class="field-col">
+          <span>Refresh interval (seconds)</span>
+          <input id="refreshIntervalSec" type="number" min="10" max="300" step="5" />
+        </label>
+
+        <div class="actions">
+          <button type="submit" class="btn-primary">Save Settings</button>
+          <button type="button" id="reset-btn" class="btn-secondary">Reset Defaults</button>
+          <span id="status-msg" class="status-msg"></span>
+        </div>
+      </form>
+    </main>
+    <script src="options.js"></script>
+  </body>
+</html>
