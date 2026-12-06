@@ -58,6 +58,10 @@ async function evaluateCurrentChart(force = false): Promise<void> {
       payload: ctx
     })) as { forecast?: ForecastResult; error?: string } | undefined;
 
+    if (key !== lastContextKey) {
+      return;
+    }
+
     if (response?.forecast) {
       currentForecast = response.forecast;
       overlay.render(ctx, currentForecast, false);
@@ -65,6 +69,9 @@ async function evaluateCurrentChart(force = false): Promise<void> {
       overlay.render(ctx, currentForecast, false, response?.error ?? "No forecast returned.");
     }
   } catch (err) {
+    if (key !== lastContextKey) {
+      return;
+    }
     overlay.render(ctx, currentForecast, false, err instanceof Error ? err.message : "Extension worker unavailable.");
   }
 }

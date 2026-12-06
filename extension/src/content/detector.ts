@@ -28,7 +28,11 @@ export function normalizeInterval(raw: string | null | undefined): string {
     const mins = Number.parseInt(cleaned, 10);
     if (mins === 60) return "1h";
     if (mins === 120) return "2h";
+    if (mins === 180) return "3h";
     if (mins === 240) return "4h";
+    if (mins === 360) return "6h";
+    if (mins === 480) return "8h";
+    if (mins === 720) return "12h";
     return `${mins}m`;
   }
   if (/^\d+[MHDW]$/.test(cleaned)) {
@@ -62,14 +66,19 @@ export function parseTradingViewTitle(title: string): {
   let interval: string | null = null;
 
   const tokens = stripped.split(/[\s·]+/).filter(Boolean);
-  for (const tok of tokens) {
+  for (let i = 0; i < tokens.length; i++) {
+    const tok = tokens[i]!;
     if (!symbol && /^[A-Z0-9._-]+:[A-Z0-9._/-]+$/i.test(tok)) {
       const [ex, sym] = tok.split(":");
       exchange = ex ? ex.toUpperCase() : null;
       symbol = sym ? sym.toUpperCase() : null;
       continue;
     }
-    if (!symbol && /^[A-Z][A-Z0-9._/-]{1,14}$/.test(tok)) {
+    if (!symbol && i === 0 && /^\d{3,6}$/.test(tok) && tokens.length > 1) {
+      symbol = tok;
+      continue;
+    }
+    if (!symbol && ((i === 0 && /^[A-Z]$/.test(tok)) || /^[A-Z][A-Z0-9._/-]{1,14}$/.test(tok))) {
       symbol = tok.toUpperCase();
       continue;
     }
@@ -144,7 +153,7 @@ export function detectChartFromDocument(doc: DocumentLike, nowMs = Date.now()): 
 
   // Clean non-symbol trailing text if header selector captured extra words
   symbol = symbol.split(/\s+/)[0] ?? symbol;
-  if (!symbol || symbol.length < 2) return null;
+  if (!symbol || symbol.length < 1) return null;
 
   const interval = normalizeInterval(headerIntervalText ?? titleParsed.interval ?? urlInterval);
   const lastPrice = parsePriceText(domPriceText) ?? titleParsed.lastPrice;

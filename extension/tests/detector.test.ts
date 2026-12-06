@@ -23,6 +23,9 @@ describe("TradingView detector", () => {
     assert.equal(normalizeInterval("15m"), "15m");
     assert.equal(normalizeInterval("15 min"), "15m");
     assert.equal(normalizeInterval("1 hour"), "1h");
+    assert.equal(normalizeInterval("45"), "45m");
+    assert.equal(normalizeInterval("180"), "3h");
+    assert.equal(normalizeInterval("720"), "12h");
   });
 
   it("parses TradingView document titles", () => {
@@ -87,6 +90,29 @@ describe("TradingView detector", () => {
     assert.equal(ctx.exchange, "BINANCE");
     assert.equal(ctx.interval, "15m");
     assert.equal(ctx.lastPrice, 92100.25);
+  });
+
+  it("detects single-letter and numeric stock tickers", () => {
+    const fordTitle = parseTradingViewTitle("F 10.85 ▲ +0.46% — TradingView");
+    assert.equal(fordTitle.symbol, "F");
+    assert.equal(fordTitle.lastPrice, 10.85);
+
+    const toyotaTitle = parseTradingViewTitle("7203 2,850.0 ▲ +1.2% — TradingView");
+    assert.equal(toyotaTitle.symbol, "7203");
+    assert.equal(toyotaTitle.lastPrice, 2850);
+
+    const fordDoc: DocumentLike = {
+      title: "F 10.85 — TradingView",
+      location: { href: "https://www.tradingview.com/chart/?symbol=NYSE:F", search: "?symbol=NYSE:F" },
+      querySelector(sel: string) {
+        if (sel === "#header-toolbar-symbol-search") return { textContent: "F" };
+        return null;
+      }
+    };
+    const ctx = detectChartFromDocument(fordDoc, 1_700_000_000_000);
+    if (!ctx) assert.fail("Expected ChartContext for single-letter ticker F");
+    assert.equal(ctx.symbol, "F");
+    assert.equal(ctx.exchange, "NYSE");
   });
 
   it("returns null when no chart symbol is present", () => {
