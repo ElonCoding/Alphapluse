@@ -181,7 +181,8 @@ export function mapSymbolToYahoo(rawSymbol: string, exchange?: string): string |
     return `${futuresMatch[1]}=F`;
   }
 
-  const cleanedAlphaNum = trimmed.replace(/[^A-Z0-9._-]/g, "");
+  const withoutPerpSuffix = trimmed.replace(/\.(P|PERP)$/i, "");
+  const cleanedAlphaNum = withoutPerpSuffix.replace(/[^A-Z0-9._-]/g, "");
   if (!cleanedAlphaNum) return null;
 
   if (KNOWN_YAHOO_ALIASES[cleanedAlphaNum]) {
@@ -393,9 +394,12 @@ export function mapSymbolToBinance(rawSymbol: string, exchange?: string): string
   }
 
   // Common TradingView crypto shorthand like BTCUSD -> BTCUSDT
-  if (cleaned.endsWith("USD") && cleaned.length >= 6) {
+  if (cleaned.endsWith("USD") && cleaned.length >= 5) {
     const base = cleaned.slice(0, -3);
-    if (["BTC", "ETH", "SOL", "BNB", "XRP", "ADA", "DOGE", "AVAX", "LINK", "MATIC", "ARB", "OP"].includes(base)) {
+    if (
+      (CRYPTO_EXCHANGES.has(ex) && !FIAT_CURRENCIES.has(base)) ||
+      ["BTC", "ETH", "SOL", "BNB", "XRP", "ADA", "DOGE", "AVAX", "LINK", "MATIC", "ARB", "OP"].includes(base)
+    ) {
       return `${base}USDT`;
     }
   }
@@ -446,8 +450,13 @@ export class DomPriceBuffer {
   private readonly buckets = new Map<string, Candle[]>();
 
   recordPrice(key: string, price: number, timestampMs: number, bucketMs = 60_000): Candle[] {
-    if (!Number.isFinite(price) || price <= 0) return this.getCandles(key);
+    if (!Number.isFinite(price) || price <= 0) return this.getCandles(key, timestampMs);
     const list = this.buckets.get(key) ?? [];
+    for (const c of list) {
+      if (!c.isFinal && c.closeTime <= timestampMs) {
+        c.isFinal = true;
+      }
+    }
     const openTime = Math.floor(timestampMs / bucketMs) * bucketMs;
     const closeTime = openTime + bucketMs - 1;
     const last = list[list.length - 1];
@@ -480,8 +489,14 @@ export class DomPriceBuffer {
     return list;
   }
 
-  getCandles(key: string): Candle[] {
-    return this.buckets.get(key) ?? [];
+  getCandles(key: string, nowMs = Date.now()): Candle[] {
+    const list = this.buckets.get(key) ?? [];
+    for (const c of list) {
+      if (!c.isFinal && c.closeTime <= nowMs) {
+        c.isFinal = true;
+      }
+    }
+    return list;
   }
 
   exportState(): Record<string, Candle[]> {
@@ -520,12 +535,16 @@ async function fetchYahooChartRaw(
     const url = `${host}/v8/finance/chart/${encodeURIComponent(yahooSymbol)}?interval=${encodeURIComponent(interval)}&range=${encodeURIComponent(range)}`;
     try {
       const signal = createTimeoutSignal(8000);
-      const resp = await fetchImpl(url, signal ? { signal } : undefined);
+      const resp = await fetchImpl(url, {
+        credentials: "omit",
+        headers: { Accept: "application/json" },
+        ...(signal ? { signal } : {})
+      });
       if (resp.ok) {
         return await resp.json();
       }
-      // On 4xx (e.g. 404 unknown symbol), no need to retry query2
-      if (resp.status >= 400 && resp.status < 500 && resp.status !== 429) {
+      // On 400/404 (invalid/unknown symbol), no need to retry query2
+      if (resp.status === 400 || resp.status === 404) {
         return null;
       }
     } catch {
@@ -545,9 +564,10 @@ async function searchYahooSymbol(
   const cached = yahooSearchCache.get(cacheKey);
   if (cached) return cached;
 
-  const query = rawSymbol.includes(":")
+  const rawQuery = rawSymbol.includes(":")
     ? rawSymbol.split(":").pop() ?? rawSymbol
     : rawSymbol;
+  const query = rawQuery.replace(/\.(P|PERP)$/i, "").replace(/\s*\/\s*/g, "-").trim();
   const preferredSuffix = EXCHANGE_TO_YAHOO_SUFFIX[ex]?.toUpperCase();
   const hosts = ["https://query1.finance.yahoo.com", "https://query2.finance.yahoo.com"];
 
@@ -555,7 +575,11 @@ async function searchYahooSymbol(
     const url = `${host}/v1/finance/search?q=${encodeURIComponent(query)}&quotesCount=5&newsCount=0`;
     try {
       const signal = createTimeoutSignal(6000);
-      const resp = await fetchImpl(url, signal ? { signal } : undefined);
+      const resp = await fetchImpl(url, {
+        credentials: "omit",
+        headers: { Accept: "application/json" },
+        ...(signal ? { signal } : {})
+      });
       if (!resp.ok) continue;
       const json = (await resp.json()) as {
         quotes?: Array<{ symbol?: string; exchange?: string }>;
@@ -598,31 +622,41 @@ export async function fetchPublicCandles(params: {
 
   if (binanceSymbol) {
     const binanceInterval = mapIntervalToBinance(params.interval);
-    const url = `https://api.binance.com/api/v3/klines?symbol=${encodeURIComponent(binanceSymbol)}&interval=${encodeURIComponent(binanceInterval)}&limit=100`;
+    const binanceHosts = [
+      "https://api.binance.com",
+      "https://data-api.binance.vision"
+    ];
 
-    try {
-      const signal = createTimeoutSignal(8000);
-      const resp = await fetchImpl(url, signal ? { signal } : undefined);
-      if (resp.ok) {
-        const json = await resp.json();
-        const candles = parseBinanceKlines(json, now);
-        const finalized = candles.filter((c) => c.isFinal);
-        if (finalized.length >= 30) {
-          const lastFinal = finalized[finalized.length - 1];
-          const barMs = intervalToMs(binanceInterval);
-          const freshnessMs = lastFinal ? Math.max(0, now - lastFinal.closeTime) : Number.MAX_SAFE_INTEGER;
-          const isStale = freshnessMs > barMs * 3 + 30_000;
+    for (const host of binanceHosts) {
+      const url = `${host}/api/v3/klines?symbol=${encodeURIComponent(binanceSymbol)}&interval=${encodeURIComponent(binanceInterval)}&limit=100`;
+      try {
+        const signal = createTimeoutSignal(8000);
+        const resp = await fetchImpl(url, {
+          credentials: "omit",
+          headers: { Accept: "application/json" },
+          ...(signal ? { signal } : {})
+        });
+        if (resp.ok) {
+          const json = await resp.json();
+          const candles = parseBinanceKlines(json, now);
+          const finalized = candles.filter((c) => c.isFinal);
+          if (finalized.length >= 30) {
+            const lastFinal = finalized[finalized.length - 1];
+            const barMs = intervalToMs(binanceInterval);
+            const freshnessMs = lastFinal ? Math.max(0, now - lastFinal.closeTime) : Number.MAX_SAFE_INTEGER;
+            const isStale = freshnessMs > barMs * 3 + 30_000;
 
-          return {
-            candles,
-            dataSource: "binance_public",
-            dataQuality: isStale ? "stale" : "healthy",
-            freshnessMs
-          };
+            return {
+              candles,
+              dataSource: "binance_public",
+              dataQuality: isStale ? "stale" : "healthy",
+              freshnessMs
+            };
+          }
         }
+      } catch {
+        // Try backup Binance host or fall through to Yahoo Finance / DOM fallback cleanly
       }
-    } catch {
-      // Fall through to Yahoo Finance / DOM fallback cleanly
     }
   }
 
@@ -671,7 +705,7 @@ export async function fetchPublicCandles(params: {
   const candles =
     params.lastPrice !== null
       ? params.domBuffer.recordPrice(bufferKey, params.lastPrice, now, bucketMs)
-      : params.domBuffer.getCandles(bufferKey);
+      : params.domBuffer.getCandles(bufferKey, now);
 
   const finalizedCount = candles.filter((c) => c.isFinal).length;
   return {

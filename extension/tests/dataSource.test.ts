@@ -331,4 +331,98 @@ describe("dataSource", () => {
     assert.equal(nextRes.candles[0]?.isFinal, true);
     assert.equal(nextRes.candles[1]?.close, 226.0);
   });
+
+  it("fails over Binance from api.binance.com (451) to data-api.binance.vision", async () => {
+    const now = 1_700_000_000_000;
+    const raw = Array.from({ length: 40 }, (_, i) => {
+      const openTime = now - (40 - i) * 300_000;
+      return [openTime, "100", "101", "99", "100.5", "10", openTime + 299_999];
+    });
+
+    const mockFetch = (async (url: RequestInfo | URL) => {
+      const u = String(url);
+      if (u.startsWith("https://api.binance.com/")) {
+        return new Response("Unavailable For Legal Reasons", { status: 451 });
+      }
+      if (u.startsWith("https://data-api.binance.vision/")) {
+        return new Response(JSON.stringify(raw), { status: 200 });
+      }
+      return new Response("Unexpected", { status: 500 });
+    }) as unknown as typeof fetch;
+
+    const res = await fetchPublicCandles({
+      symbol: "BTCUSDT",
+      exchange: "BINANCE",
+      interval: "5m",
+      lastPrice: 100.5,
+      preferPublicFeed: true,
+      domBuffer: new DomPriceBuffer(),
+      fetchFn: mockFetch,
+      nowMs: now
+    });
+
+    assert.equal(res.dataSource, "binance_public");
+    assert.equal(res.candles.length, 40);
+  });
+
+  it("fails over Yahoo chart from query1 (403) to query2", async () => {
+    const now = 1_700_000_000_000;
+    const timestamps = Array.from({ length: 40 }, (_, i) => Math.floor((now - (40 - i) * 300_000) / 1000));
+    const prices = timestamps.map((_, i) => 180 + i * 0.2);
+
+    const mockFetch = (async (url: RequestInfo | URL) => {
+      const u = String(url);
+      if (u.startsWith("https://query1.finance.yahoo.com/v8/finance/chart/")) {
+        return new Response("Forbidden", { status: 403 });
+      }
+      if (u.startsWith("https://query2.finance.yahoo.com/v8/finance/chart/AAPL")) {
+        return new Response(
+          JSON.stringify({
+            chart: {
+              result: [
+                {
+                  timestamp: timestamps,
+                  indicators: {
+                    quote: [{ open: prices, high: prices, low: prices, close: prices, volume: prices.map(() => 1000) }]
+                  }
+                }
+              ]
+            }
+          }),
+          { status: 200 }
+        );
+      }
+      return new Response("Unexpected", { status: 500 });
+    }) as unknown as typeof fetch;
+
+    const res = await fetchPublicCandles({
+      symbol: "AAPL",
+      exchange: "NASDAQ",
+      interval: "5m",
+      lastPrice: 188,
+      preferPublicFeed: true,
+      domBuffer: new DomPriceBuffer(),
+      fetchFn: mockFetch,
+      nowMs: now
+    });
+
+    assert.equal(res.dataSource, "yahoo_public");
+    assert.equal(res.candles.length, 40);
+  });
+
+  it("maps perpetual .P suffixes for Yahoo and non-hardcoded crypto USD pairs for Binance", () => {
+    assert.equal(mapSymbolToYahoo("BTCUSDT.P", "BYBIT"), "BTC-USD");
+    assert.equal(mapSymbolToYahoo("ETHUSDT.PERP", "OKX"), "ETH-USD");
+    assert.equal(mapSymbolToBinance("SUIUSD", "COINBASE"), "SUIUSDT");
+    assert.equal(mapSymbolToBinance("TONUSD", "KRAKEN"), "TONUSDT");
+    assert.equal(mapSymbolToBinance("EURUSD", "COINBASE"), null);
+  });
+
+  it("marks expired DomPriceBuffer bars as finalized when time advances", () => {
+    const buf = new DomPriceBuffer();
+    const t0 = 1_700_000_000_000;
+    buf.recordPrice("TEST:SYM:1m", 100, t0, 60_000);
+    assert.equal(buf.getCandles("TEST:SYM:1m", t0 + 10_000)[0]?.isFinal, false);
+    assert.equal(buf.getCandles("TEST:SYM:1m", t0 + 65_000)[0]?.isFinal, true);
+  });
 });
