@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>AlphaPulse</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <main class="popup">
+      <header class="header">
+        <div class="brand">
+          <span class="dot"></span>
+          <span>AlphaPulse</span>
+        </div>
+        <span class="tag">100% Free · Local AI</span>
+      </header>
+
+      <section id="status-section" class="card">
+        <div id="chart-meta" class="meta">Open a TradingView chart to auto-detect.</div>
+        <div id="signal-row" class="signal-row">
+          <span id="signal-text" class="signal-neutral">--</span>
+          <span id="confidence-text" class="confidence">--</span>
+        </div>
+        <div id="prob-text" class="sub">Probabilities: --</div>
+        <div id="source-text" class="sub">Source: --</div>
+      </section>
+
+      <section class="controls">
+        <label class="toggle-row">
+          <span>Show TradingView Overlay</span>
+          <input id="toggle-overlay" type="checkbox" checked />
+        </label>
+        <div class="btn-row">
+          <button id="open-tv" type="button" class="btn btn-primary">Open TradingView</button>
+          <button id="open-options" type="button" class="btn">Settings</button>
+        </div>
+      </section>
+
+      <footer class="disclaimer">
+        Open-source quantitative research tool. Probabilities only — not financial advice.
+      </footer>
+    </main>
+    <script src="popup.js"></script>
+  </body>
+</html>
