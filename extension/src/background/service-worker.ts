@@ -1,0 +1,93 @@
+import { DomPriceBuffer, fetchPublicCandles } from "../engine/dataSource.ts";
+import { extractFeatures } from "../engine/features.ts";
+import { predictDirection } from "../engine/model.ts";
+import {
+  DEFAULT_SETTINGS,
+  type ChartContext,
+  type ExtensionSettings,
+  type ForecastResult
+} from "../types/market.ts";
+
+const domBuffer = new DomPriceBuffer();
+
+async function getSettings(): Promise<ExtensionSettings> {
+  try {
+    const res = await chrome.storage.local.get(["settings"]);
+    return { ...DEFAULT_SETTINGS, ...(res.settings ?? {}) };
+  } catch {
+    return { ...DEFAULT_SETTINGS };
+  }
+}
+
+function updateBadge(forecast: ForecastResult, tabId?: number): void {
+  const text =
+    forecast.signal === "UP" ? "UP" : forecast.signal === "DOWN" ? "DN" : "--";
+  const color =
+    forecast.signal === "UP"
+      ? "#10b981"
+      : forecast.signal === "DOWN"
+      ? "#f43f5e"
+      : "#64748b";
+
+  try {
+    void chrome.action.setBadgeText({ text, tabId });
+    void chrome.action.setBadgeBackgroundColor({ color, tabId });
+  } catch {
+    // Ignore badge errors in headless/test environments
+  }
+}
+
+async function handleAnalyzeChart(ctx: ChartContext, tabId?: number): Promise<ForecastResult> {
+  const settings = await getSettings();
+  const fetched = await fetchPublicCandles({
+    symbol: ctx.symbol,
+    exchange: ctx.exchange,
+    interval: ctx.interval,
+    lastPrice: ctx.lastPrice,
+    preferPublicFeed: settings.preferPublicFeed,
+    domBuffer
+  });
+
+  const features = extractFeatures(fetched.candles);
+  const lastCandle = fetched.candles[fetched.candles.length - 1] ?? null;
+
+  const forecast = predictDirection({
+    symbol: ctx.symbol,
+    exchange: ctx.exchange,
+    interval: ctx.interval,
+    features,
+    candleCount: fetched.candles.length,
+    lastCandleTime: lastCandle ? lastCandle.closeTime : null,
+    freshnessMs: fetched.freshnessMs,
+    dataSource: fetched.dataSource,
+    dataQuality: fetched.dataQuality,
+    abstainThreshold: settings.abstainThreshold
+  });
+
+  updateBadge(forecast, tabId);
+  try {
+    await chrome.storage.local.set({ lastForecast: forecast, lastContext: ctx });
+  } catch {
+    // Ignore storage write errors
+  }
+  return forecast;
+}
+
+chrome.runtime.onInstalled.addListener(() => {
+  void chrome.storage.local.get(["settings"]).then((res) => {
+    if (!res.settings) {
+      return chrome.storage.local.set({ settings: DEFAULT_SETTINGS });
+    }
+    return undefined;
+  });
+});
+
+chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  if (message?.type === "ANALYZE_CHART" && message.payload) {
+    void handleAnalyzeChart(message.payload as ChartContext, sender.tab?.id)
+      .then((forecast) => sendResponse({ forecast }))
+      .catch((err) => sendResponse({ error: String(err) }));
+    return true;
+  }
+  return false;
+});
