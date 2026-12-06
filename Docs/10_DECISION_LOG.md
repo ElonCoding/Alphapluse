@@ -43,6 +43,18 @@
 
 **Reason:** A forecast based on partial or stale coverage must not appear equivalent to one based on consolidated, current data.
 
+## ADR-008: Zero-cost, no-paid-API browser extension mode
+**Decision:** The browser extension operates 100% free of cost without requiring paid APIs, user API keys, or mandatory cloud hosting.
+
+**Reason:** Paid market-data or LLM APIs create recurring cost and onboarding friction for open-source users. Unauthenticated public market endpoints (e.g., Binance Spot public REST) combined with on-page TradingView DOM observation and client-side inference allow zero-cost operation.
+
+**Trade-off:** Public unauthenticated endpoints cover major crypto pairs cleanly; non-crypto symbols without a free public feed fall back to DOM-observed price series and clearly display degraded/limited coverage metadata.
+
+## ADR-009: TradingView chart auto-detection & floating HUD overlay
+**Decision:** Automatically detect the active chart (symbol, exchange, timeframe, last price) on TradingView and render a non-intrusive floating overlay on the chart screen.
+
+**Reason:** Users want immediate directional context (`UP`, `DOWN`, or `NEUTRAL / ABSTAIN`) for the exact chart they are viewing without manual symbol entry.
+
 ## Open decisions
 - Public hosting provider and region.
 - Exact TimescaleDB deployment/retention approach.
