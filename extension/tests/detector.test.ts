@@ -21,6 +21,8 @@ describe("TradingView detector", () => {
     assert.equal(normalizeInterval("240"), "4h");
     assert.equal(normalizeInterval("D"), "1d");
     assert.equal(normalizeInterval("15m"), "15m");
+    assert.equal(normalizeInterval("15 min"), "15m");
+    assert.equal(normalizeInterval("1 hour"), "1h");
   });
 
   it("parses TradingView document titles", () => {
@@ -32,6 +34,35 @@ describe("TradingView detector", () => {
     assert.equal(b.exchange, "BINANCE");
     assert.equal(b.symbol, "SOLUSDT");
     assert.equal(b.interval, "15m");
+
+    const c = parseTradingViewTitle("EUR/USD 1.0850 (1D) — TradingView");
+    assert.equal(c.symbol, "EUR/USD");
+    assert.equal(c.lastPrice, 1.085);
+    assert.equal(c.interval, "1d");
+  });
+
+  it("prefers live DOM and title over stale URL query params after SPA chart switch", () => {
+    const switchedDoc: DocumentLike = {
+      title: "ETHUSDT 3,420.10 ▲ +2.10% — TradingView",
+      location: {
+        href: "https://www.tradingview.com/chart/abc/?symbol=BINANCE:BTCUSDT&interval=15",
+        search: "?symbol=BINANCE:BTCUSDT&interval=15"
+      },
+      querySelector(sel: string) {
+        if (sel === "#header-toolbar-symbol-search") return { textContent: "ETHUSDT" };
+        if (sel === "#header-toolbar-intervals [aria-checked='true']") return { textContent: "1h" };
+        if (sel === "[data-name='legend-series-item'] [class*='valueValue']") {
+          return { textContent: "3,420.10" };
+        }
+        return null;
+      }
+    };
+
+    const ctx = detectChartFromDocument(switchedDoc, 1_700_000_000_000);
+    if (!ctx) assert.fail("Expected ChartContext");
+    assert.equal(ctx.symbol, "ETHUSDT");
+    assert.equal(ctx.interval, "1h");
+    assert.equal(ctx.lastPrice, 3420.1);
   });
 
   it("detects chart context from URL and DOM selectors", () => {

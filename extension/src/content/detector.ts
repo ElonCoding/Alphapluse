@@ -18,7 +18,12 @@ export function parsePriceText(raw: string | null | undefined): number | null {
 
 export function normalizeInterval(raw: string | null | undefined): string {
   if (!raw) return "5m";
-  const cleaned = raw.trim().toUpperCase();
+  const trimmed = raw.trim().toUpperCase();
+  const minMatch = trimmed.match(/^(\d+)\s*MIN(?:UTE)?S?$/);
+  if (minMatch) return `${minMatch[1]}m`;
+  const hourMatch = trimmed.match(/^(\d+)\s*H(?:OUR)?S?$/);
+  if (hourMatch) return `${hourMatch[1]}h`;
+  const cleaned = trimmed.replace(/\s+/g, "");
   if (/^\d+$/.test(cleaned)) {
     const mins = Number.parseInt(cleaned, 10);
     if (mins === 60) return "1h";
@@ -58,13 +63,13 @@ export function parseTradingViewTitle(title: string): {
 
   const tokens = stripped.split(/[\s·]+/).filter(Boolean);
   for (const tok of tokens) {
-    if (!symbol && /^[A-Z0-9._-]+:[A-Z0-9._-]+$/i.test(tok)) {
+    if (!symbol && /^[A-Z0-9._-]+:[A-Z0-9._/-]+$/i.test(tok)) {
       const [ex, sym] = tok.split(":");
       exchange = ex ? ex.toUpperCase() : null;
       symbol = sym ? sym.toUpperCase() : null;
       continue;
     }
-    if (!symbol && /^[A-Z][A-Z0-9._-]{1,14}$/.test(tok)) {
+    if (!symbol && /^[A-Z][A-Z0-9._/-]{1,14}$/.test(tok)) {
       symbol = tok.toUpperCase();
       continue;
     }
@@ -72,8 +77,9 @@ export function parseTradingViewTitle(title: string): {
       lastPrice = parsePriceText(tok);
       continue;
     }
-    if (interval === null && /^(\d+[mhdw]|1D|1W|D|W)$/i.test(tok)) {
-      interval = normalizeInterval(tok);
+    const cleanTok = tok.replace(/[()]/g, "");
+    if (interval === null && /^(\d+[mhdw]|1D|1W|D|W)$/i.test(cleanTok)) {
+      interval = normalizeInterval(cleanTok);
     }
   }
 
@@ -116,7 +122,9 @@ export function detectChartFromDocument(doc: DocumentLike, nowMs = Date.now()): 
 
   const titleParsed = parseTradingViewTitle(doc.title);
 
-  let rawSymbol = urlSymbol ?? headerSymbolText ?? titleParsed.symbol;
+  // Prefer live DOM / live document.title over URL query params, because TradingView's
+  // SPA updates the DOM and title on chart switches without always updating ?symbol= / ?interval=.
+  let rawSymbol = headerSymbolText ?? titleParsed.symbol ?? urlSymbol;
   if (!rawSymbol) return null;
 
   rawSymbol = rawSymbol.trim().toUpperCase();
@@ -127,13 +135,18 @@ export function detectChartFromDocument(doc: DocumentLike, nowMs = Date.now()): 
     const parts = rawSymbol.split(":");
     exchange = parts[0] || exchange;
     symbol = parts[1] || symbol;
+  } else if (urlSymbol && urlSymbol.includes(":")) {
+    const [urlEx, urlSym] = urlSymbol.trim().toUpperCase().split(":");
+    if (urlEx && urlSym && urlSym === symbol.split(/\s+/)[0]) {
+      exchange = urlEx;
+    }
   }
 
   // Clean non-symbol trailing text if header selector captured extra words
   symbol = symbol.split(/\s+/)[0] ?? symbol;
   if (!symbol || symbol.length < 2) return null;
 
-  const interval = normalizeInterval(urlInterval ?? headerIntervalText ?? titleParsed.interval);
+  const interval = normalizeInterval(headerIntervalText ?? titleParsed.interval ?? urlInterval);
   const lastPrice = parsePriceText(domPriceText) ?? titleParsed.lastPrice;
 
   return {
