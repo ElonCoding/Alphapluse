@@ -1,0 +1,216 @@
+#alphapulse-hud {
+  position: fixed;
+  top: 56px;
+  right: 68px;
+  z-index: 2147483640;
+  width: 268px;
+  font-family: -apple-system, BlinkMacSystemFont, "Trebuchet MS", Roboto, Ubuntu, sans-serif;
+  font-size: 12px;
+  color: #e2e8f0;
+  background: rgba(19, 23, 34, 0.94);
+  border: 1px solid #2a2e39;
+  border-radius: 10px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+  backdrop-filter: blur(8px);
+  user-select: none;
+  overflow: hidden;
+}
+
+#alphapulse-hud.ap-hidden {
+  display: none;
+}
+
+.ap-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 10px;
+  background: #1e222d;
+  border-bottom: 1px solid #2a2e39;
+  cursor: grab;
+}
+
+.ap-header:active {
+  cursor: grabbing;
+}
+
+.ap-brand {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 700;
+  font-size: 12px;
+  letter-spacing: 0.2px;
+  color: #f8fafc;
+}
+
+.ap-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #22d3ee;
+}
+
+.ap-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.ap-icon-btn {
+  background: transparent;
+  border: 1px solid transparent;
+  color: #94a3b8;
+  border-radius: 4px;
+  padding: 2px 6px;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.ap-icon-btn:hover {
+  color: #f8fafc;
+  background: #2a2e39;
+}
+
+.ap-body {
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+#alphapulse-hud.ap-collapsed .ap-body {
+  display: none;
+}
+
+.ap-chart-meta {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 11px;
+  color: #94a3b8;
+}
+
+.ap-symbol-tag {
+  font-weight: 700;
+  color: #f1f5f9;
+  font-size: 12px;
+}
+
+.ap-signal-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px;
+  border-radius: 8px;
+  background: #181c27;
+  border: 1px solid #2a2e39;
+}
+
+.ap-signal-badge {
+  font-size: 16px;
+  font-weight: 800;
+  letter-spacing: 0.5px;
+}
+
+.ap-signal-up {
+  color: #10b981;
+}
+
+.ap-signal-down {
+  color: #f43f5e;
+}
+
+.ap-signal-neutral {
+  color: #94a3b8;
+}
+
+.ap-conf-wrap {
+  text-align: right;
+}
+
+.ap-conf-val {
+  font-size: 14px;
+  font-weight: 700;
+  color: #f8fafc;
+}
+
+.ap-conf-sub {
+  font-size: 10px;
+  color: #94a3b8;
+}
+
+.ap-prob-bar {
+  display: flex;
+  height: 6px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: #2a2e39;
+}
+
+.ap-prob-up {
+  background: #10b981;
+}
+
+.ap-prob-flat {
+  background: #64748b;
+}
+
+.ap-prob-down {
+  background: #f43f5e;
+}
+
+.ap-prob-labels {
+  display: flex;
+  justify-content: space-between;
+  font-size: 10px;
+  color: #94a3b8;
+}
+
+.ap-drivers {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  border-top: 1px solid #2a2e39;
+  padding-top: 8px;
+}
+
+.ap-driver-row {
+  display: flex;
+  justify-content: space-between;
+  font-size: 11px;
+}
+
+.ap-driver-name {
+  color: #cbd5e1;
+}
+
+.ap-driver-bull {
+  color: #34d399;
+  font-weight: 600;
+}
+
+.ap-driver-bear {
+  color: #fb7185;
+  font-weight: 600;
+}
+
+.ap-driver-neut {
+  color: #94a3b8;
+}
+
+.ap-footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 10px;
+  color: #64748b;
+  border-top: 1px solid #2a2e39;
+  padding-top: 6px;
+}
+
+.ap-note {
+  font-size: 10px;
+  color: #f59e0b;
+  line-height: 1.35;
+}
