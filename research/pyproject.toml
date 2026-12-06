@@ -1,0 +1,10 @@
+[project]
+name = "alphapulse-research"
+version = "0.1.0"
+description = "Zero-cost local quantitative research, validation, and weight export for AlphaPulse"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0"]
+ml = ["numpy>=1.26", "lightgbm>=4.3", "scikit-learn>=1.4"]
