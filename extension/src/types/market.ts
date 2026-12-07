@@ -57,6 +57,30 @@ export interface FeatureContribution {
   value: number;
 }
 
+export interface ModelBreakdown {
+  linear: {
+    up: number;
+    down: number;
+    flat: number;
+  };
+  knn: {
+    up: number;
+    down: number;
+    flat: number;
+    neighborCount: number;
+    meanDistance: number;
+    expectedReturn: number;
+  } | null;
+}
+
+export interface PriceContextSummary {
+  currentClose: number;
+  high20: number;
+  low20: number;
+  rangePosition: number; // 0..1 within 20-bar high/low
+  recentCloses: number[]; // up to last 24 finalized closes
+}
+
 export interface ForecastResult {
   forecastId: string;
   symbol: string;
@@ -82,6 +106,9 @@ export interface ForecastResult {
   modelName: string;
   modelVersion: string;
   contributions: FeatureContribution[];
+  features?: FeatureVector | null;
+  modelBreakdown?: ModelBreakdown;
+  priceContext?: PriceContextSummary | null;
   generatedAt: number;
 }
 
@@ -91,6 +118,7 @@ export interface ExtensionSettings {
   refreshIntervalSec: number; // 10 .. 120
   preferPublicFeed: boolean;
   overlayPosition: { x: number; y: number } | null;
+  showTechnicalDetails?: boolean;
 }
 
 export const DEFAULT_SETTINGS: ExtensionSettings = {
@@ -98,5 +126,6 @@ export const DEFAULT_SETTINGS: ExtensionSettings = {
   abstainThreshold: 0.52,
   refreshIntervalSec: 15,
   preferPublicFeed: true,
-  overlayPosition: null
+  overlayPosition: null,
+  showTechnicalDetails: false
 };

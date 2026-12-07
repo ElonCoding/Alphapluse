@@ -6,7 +6,8 @@ import type {
   FeatureContribution,
   FeatureVector,
   ForecastResult,
-  ModelWeights
+  ModelWeights,
+  PriceContextSummary
 } from "../types/market.ts";
 import { scaleFeatures } from "./features.ts";
 import { predictKnnEuclidean } from "./knn.ts";
@@ -56,6 +57,38 @@ function softmax3(zUp: number, zDown: number, zFlat = 0): { up: number; down: nu
   };
 }
 
+function computePriceContext(candles?: readonly Candle[]): PriceContextSummary | null {
+  if (!candles || candles.length === 0) return null;
+  const finalized = candles
+    .filter((c) => c.isFinal && Number.isFinite(c.close) && c.close > 0)
+    .sort((a, b) => a.openTime - b.openTime);
+  if (finalized.length === 0) return null;
+
+  const recent20 = finalized.slice(-20);
+  let high20 = -Infinity;
+  let low20 = Infinity;
+  for (const c of recent20) {
+    if (Number.isFinite(c.high) && c.high > high20) high20 = c.high;
+    if (Number.isFinite(c.low) && c.low < low20) low20 = c.low;
+  }
+  const currentClose = finalized[finalized.length - 1]!.close;
+  if (!Number.isFinite(high20) || !Number.isFinite(low20)) {
+    high20 = currentClose;
+    low20 = currentClose;
+  }
+  const span = high20 - low20;
+  const rangePosition = span > 0 ? Math.max(0, Math.min(1, (currentClose - low20) / span)) : 0.5;
+  const recentCloses = finalized.slice(-24).map((c) => c.close);
+
+  return {
+    currentClose,
+    high20,
+    low20,
+    rangePosition,
+    recentCloses
+  };
+}
+
 export function classifyRegime(f: FeatureVector): string {
   const highVol = f.realizedVol12 > 0.012 || f.atrNormalized > 0.018;
   const strongTrend = Math.abs(f.emaFastSlowSpread) > 0.0025;
@@ -73,6 +106,8 @@ export function predictDirection(input: PredictInput): ForecastResult {
   const weights: ModelWeights = input.weights ?? (defaultWeights as ModelWeights);
   const abstainThreshold = input.abstainThreshold ?? weights.defaultAbstainThreshold;
   const forecastId = `ap_${input.symbol}_${input.interval}_${now}`;
+
+  const priceContext = computePriceContext(input.candles);
 
   if (
     input.features === null ||
@@ -106,6 +141,8 @@ export function predictDirection(input: PredictInput): ForecastResult {
       modelName: weights.modelName,
       modelVersion: weights.modelVersion,
       contributions: [],
+      features: input.features,
+      priceContext,
       generatedAt: now
     };
   }
@@ -206,6 +243,21 @@ export function predictDirection(input: PredictInput): ForecastResult {
     modelName: knn ? `${weights.modelName}+knn` : weights.modelName,
     modelVersion: weights.modelVersion,
     contributions,
+    features: input.features,
+    modelBreakdown: {
+      linear: linearProbs,
+      knn: knn
+        ? {
+            up: knn.pUp,
+            down: knn.pDown,
+            flat: knn.pFlat,
+            neighborCount: knn.neighborCount,
+            meanDistance: knn.meanDistance,
+            expectedReturn: knn.expectedReturn
+          }
+        : null
+    },
+    priceContext,
     generatedAt: now
   };
 }

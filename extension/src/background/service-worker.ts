@@ -122,5 +122,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       .catch((err) => sendResponse({ error: String(err) }));
     return true;
   }
+  if (message?.type === "OPEN_OPTIONS") {
+    void chrome.runtime.openOptionsPage().catch(() => undefined);
+    sendResponse({ ok: true });
+    return false;
+  }
   return false;
 });
