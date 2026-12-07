@@ -1,5 +1,11 @@
 import { buildIndicatorToggleList } from "../engine/consensus.ts";
 import {
+  buildOriginPattern,
+  detectPlatformFromUrl,
+  normalizeCustomDomain,
+  SUPPORTED_PLATFORMS
+} from "../engine/platforms.ts";
+import {
   buildPlainSummary,
   computeSparklineGeometry,
   formatConsensusSummary,
@@ -61,8 +67,12 @@ const historyBoxEl = document.getElementById("history-box")!;
 const techBoxEl = document.getElementById("tech-box")!;
 const sourceTextEl = document.getElementById("source-text")!;
 const toggleOverlayEl = document.getElementById("toggle-overlay") as HTMLInputElement;
-const openTvBtn = document.getElementById("open-tv")!;
+const platformLaunchSelectEl = document.getElementById("platform-launch-select") as HTMLSelectElement;
+const openPlatformBtn = document.getElementById("open-platform")!;
 const openOptionsBtn = document.getElementById("open-options")!;
+const customSiteBarEl = document.getElementById("custom-site-bar")!;
+const customSiteLabelEl = document.getElementById("custom-site-label")!;
+const enableCustomSiteBtn = document.getElementById("enable-custom-site-btn") as HTMLButtonElement;
 
 let currentContext: ChartContext | null = null;
 let currentForecast: ForecastResult | null = null;
@@ -138,11 +148,13 @@ function renderState(context: ChartContext | null, forecast: ForecastResult | nu
 
   if (context) {
     const tf = forecast?.interval ?? context.interval;
-    chartMetaEl.textContent = `${context.symbol} · ${tf} (${context.exchange})`;
+    const plat = context.platformName && context.platformName !== "Chart" ? ` · ${context.platformName}` : "";
+    chartMetaEl.textContent = `${context.symbol} · ${tf} (${context.exchange})${plat}`;
   } else if (forecast) {
-    chartMetaEl.textContent = `${forecast.symbol} · ${forecast.interval} (${forecast.exchange})`;
+    const plat = forecast.platformName && forecast.platformName !== "Chart" ? ` · ${forecast.platformName}` : "";
+    chartMetaEl.textContent = `${forecast.symbol} · ${forecast.interval} (${forecast.exchange})${plat}`;
   } else {
-    chartMetaEl.textContent = "Open a TradingView chart to auto-detect.";
+    chartMetaEl.textContent = "Open any trading platform chart to auto-detect.";
   }
 
   const livePrice = context?.lastPrice ?? forecast?.liveChartPrice ?? forecast?.priceContext?.currentClose ?? null;
@@ -156,7 +168,7 @@ function renderState(context: ChartContext | null, forecast: ForecastResult | nu
     confidenceTextEl.textContent = "--";
     regimePillEl.textContent = "Waiting";
     regimePillEl.className = "regime-pill mood-neutral";
-    summaryTextEl.textContent = "Open any TradingView chart to see live directional probabilities.";
+    summaryTextEl.textContent = "Open any trading platform (TradingView, Binomo, Binance, Bybit, brokers, DEXs) or click Show Overlay Here to analyze.";
     probUpBarEl.style.width = "33%";
     probFlatBarEl.style.width = "34%";
     probDownBarEl.style.width = "33%";
@@ -428,7 +440,7 @@ function renderState(context: ChartContext | null, forecast: ForecastResult | nu
 async function refreshPopupFromActiveTab(): Promise<void> {
   try {
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-    if (tab?.id && tab.url?.includes("tradingview.com")) {
+    if (tab?.id && tab.url && /^https?:\/\//i.test(tab.url)) {
       const res = (await chrome.tabs.sendMessage(tab.id, { type: "REFRESH_CHART" })) as {
         context?: ChartContext | null;
         forecast?: ForecastResult | null;
@@ -443,7 +455,7 @@ async function refreshPopupFromActiveTab(): Promise<void> {
       }
     }
   } catch {
-    // Ignore if no active TradingView tab
+    // Ignore if active tab does not host the content script
   }
 }
 
@@ -737,7 +749,8 @@ async function init(): Promise<void> {
   renderPopupSetup();
 
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-  if (tab?.id && tab.url?.includes("tradingview.com")) {
+
+  if (tab?.id && tab.url && /^https?:\/\//i.test(tab.url)) {
     try {
       const res = (await chrome.tabs.sendMessage(tab.id, { type: "GET_ACTIVE_STATE" })) as {
         context?: ChartContext | null;
@@ -746,23 +759,140 @@ async function init(): Promise<void> {
       if (res) {
         renderState(res.context ?? null, res.forecast ?? null);
         renderHistoryBox(res.forecast ?? null);
+        updateCustomSiteBar(tab.url);
         return;
       }
     } catch {
-      // Fall back to storage
+      // Unlisted trading platform: try on-demand injection via activeTab + scripting
+      const injected = await ensureContentScriptInjected(tab.id);
+      if (injected) {
+        try {
+          const res = (await chrome.tabs.sendMessage(tab.id, { type: "REFRESH_CHART" })) as {
+            context?: ChartContext | null;
+            forecast?: ForecastResult | null;
+          };
+          if (res) {
+            renderState(res.context ?? null, res.forecast ?? null);
+            renderHistoryBox(res.forecast ?? null);
+            updateCustomSiteBar(tab.url);
+            return;
+          }
+        } catch {
+          // Fall back to storage
+        }
+      }
     }
   }
 
   const lastFc = (stored.lastForecast as ForecastResult | undefined) ?? null;
   renderState((stored.lastContext as ChartContext | undefined) ?? null, lastFc);
   renderHistoryBox(lastFc);
+  updateCustomSiteBar(tab?.url);
 }
+
+async function ensureContentScriptInjected(tabId: number): Promise<boolean> {
+  if (!chrome.scripting?.executeScript) return false;
+  try {
+    await chrome.scripting
+      .insertCSS({ target: { tabId }, files: ["content/overlay.css"] })
+      .catch(() => undefined);
+    await chrome.scripting.executeScript({ target: { tabId }, files: ["content/index.js"] });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function updateCustomSiteBar(tabUrl?: string): void {
+  if (!tabUrl || !/^https?:\/\//i.test(tabUrl)) {
+    customSiteBarEl.classList.add("hidden");
+    return;
+  }
+  const knownPlatform = detectPlatformFromUrl(tabUrl);
+  if (knownPlatform) {
+    if (currentContext && currentSettings.overlayEnabled) {
+      customSiteBarEl.classList.add("hidden");
+      return;
+    }
+    const host = normalizeCustomDomain(tabUrl);
+    customSiteLabelEl.textContent = `Platform: ${knownPlatform.name}`;
+    enableCustomSiteBtn.dataset.host = host ?? "";
+    enableCustomSiteBtn.dataset.known = "1";
+    customSiteBarEl.classList.remove("hidden");
+    return;
+  }
+  const host = normalizeCustomDomain(tabUrl);
+  if (!host) {
+    customSiteBarEl.classList.add("hidden");
+    return;
+  }
+  const customList = currentSettings.customPlatformDomains ?? [];
+  if (customList.includes(host) && currentContext && currentSettings.overlayEnabled) {
+    customSiteBarEl.classList.add("hidden");
+    return;
+  }
+  customSiteLabelEl.textContent = `Site: ${host}`;
+  enableCustomSiteBtn.dataset.host = host;
+  enableCustomSiteBtn.dataset.known = "";
+  customSiteBarEl.classList.remove("hidden");
+}
+
+enableCustomSiteBtn.addEventListener("click", async () => {
+  const host = enableCustomSiteBtn.dataset.host;
+  const isKnown = enableCustomSiteBtn.dataset.known === "1";
+  if (!isKnown && host) {
+    const pattern = buildOriginPattern(host);
+    let granted = false;
+    try {
+      granted = await chrome.permissions.contains({ origins: [pattern] });
+      if (!granted) {
+        granted = await chrome.permissions.request({ origins: [pattern] });
+      }
+    } catch {
+      granted = true;
+    }
+    if (!granted) return;
+
+    const stored = await chrome.storage.local.get(["settings"]);
+    const nextSettings: ExtensionSettings = { ...DEFAULT_SETTINGS, ...(stored.settings ?? {}) };
+    const existing = Array.isArray(nextSettings.customPlatformDomains)
+      ? nextSettings.customPlatformDomains
+      : [];
+    if (!existing.includes(host)) {
+      nextSettings.customPlatformDomains = [...existing, host];
+    }
+    nextSettings.overlayEnabled = true;
+    await chrome.storage.local.set({ settings: nextSettings });
+    currentSettings = nextSettings;
+    toggleOverlayEl.checked = true;
+  } else {
+    const stored = await chrome.storage.local.get(["settings"]);
+    const nextSettings: ExtensionSettings = { ...DEFAULT_SETTINGS, ...(stored.settings ?? {}) };
+    if (!nextSettings.overlayEnabled) {
+      nextSettings.overlayEnabled = true;
+      await chrome.storage.local.set({ settings: nextSettings });
+      currentSettings = nextSettings;
+      toggleOverlayEl.checked = true;
+    }
+  }
+  customSiteBarEl.classList.add("hidden");
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  if (tab?.id) {
+    try {
+      await chrome.tabs.sendMessage(tab.id, { type: "FORCE_SHOW_OVERLAY" });
+    } catch {
+      await ensureContentScriptInjected(tab.id);
+      await chrome.tabs.sendMessage(tab.id, { type: "FORCE_SHOW_OVERLAY" }).catch(() => undefined);
+    }
+    await refreshPopupFromActiveTab();
+  }
+});
 
 refreshBtn.addEventListener("click", async () => {
   refreshBtn.classList.add("spinning");
   try {
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-    if (tab?.id && tab.url?.includes("tradingview.com")) {
+    if (tab?.id && tab.url && /^https?:\/\//i.test(tab.url)) {
       const res = (await chrome.tabs.sendMessage(tab.id, { type: "REFRESH_CHART" })) as {
         context?: ChartContext | null;
         forecast?: ForecastResult | null;
@@ -777,7 +907,7 @@ refreshBtn.addEventListener("click", async () => {
       }
     }
   } catch {
-    // Ignore if no active TradingView tab
+    // Ignore if active tab does not host the content script
   } finally {
     refreshBtn.classList.remove("spinning");
   }
@@ -812,8 +942,21 @@ toggleOverlayEl.addEventListener("change", async () => {
   }
 });
 
-openTvBtn.addEventListener("click", () => {
-  void chrome.tabs.create({ url: "https://www.tradingview.com/chart/" });
+function populatePlatformLauncher(): void {
+  platformLaunchSelectEl.replaceChildren();
+  for (const p of SUPPORTED_PLATFORMS) {
+    const opt = document.createElement("option");
+    opt.value = p.defaultUrl;
+    opt.textContent = `${p.name} (${p.category})`;
+    platformLaunchSelectEl.appendChild(opt);
+  }
+}
+
+populatePlatformLauncher();
+
+openPlatformBtn.addEventListener("click", () => {
+  const targetUrl = platformLaunchSelectEl.value || SUPPORTED_PLATFORMS[0]!.defaultUrl;
+  void chrome.tabs.create({ url: targetUrl });
 });
 
 openOptionsBtn.addEventListener("click", () => {
