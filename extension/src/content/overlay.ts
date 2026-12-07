@@ -1,3 +1,4 @@
+import { buildIndicatorToggleList } from "../engine/consensus.ts";
 import {
   buildPlainSummary,
   computeSparklineGeometry,
@@ -14,7 +15,13 @@ import {
   formatSilverBadge,
   getIndicatorTooltip
 } from "../engine/presentation.ts";
-import type { ChartContext, DirectionSignal, ForecastResult } from "../types/market.ts";
+import {
+  DEFAULT_ENABLED_INDICATORS,
+  type ChartContext,
+  type CustomIndicatorConfig,
+  type DirectionSignal,
+  type ForecastResult
+} from "../types/market.ts";
 
 export interface OverlayController {
   render(
@@ -26,6 +33,10 @@ export interface OverlayController {
   setVisible(visible: boolean): void;
   setPosition(pos: { x: number; y: number } | null): void;
   setTechMode(enabled: boolean): void;
+  setIndicatorConfig(
+    enabledIndicators: readonly string[],
+    customIndicators: readonly CustomIndicatorConfig[]
+  ): void;
   destroy(): void;
 }
 
@@ -96,12 +107,16 @@ export function createOverlay(options: {
   onRefresh: () => void;
   onPositionSave?: (pos: { x: number; y: number }) => void;
   onToggleTech?: (showTech: boolean) => void;
+  onToggleIndicator?: (id: string, enabled: boolean, isCustom: boolean) => void;
+  onRemoveCustomIndicator?: (id: string) => void;
   onOpenOptions?: () => void;
 }): OverlayController {
   const existing = document.getElementById("alphapulse-hud");
   if (existing) existing.remove();
 
   let techMode = false;
+  let enabledIndicators: string[] = [...DEFAULT_ENABLED_INDICATORS];
+  let customIndicators: CustomIndicatorConfig[] = [];
   let lastContext: ChartContext | null = null;
   let lastForecast: ForecastResult | null = null;
   let lastLoading = false;
@@ -305,15 +320,15 @@ export function createOverlay(options: {
     const sigText = formatSignalTitle(forecast.signal, forecast.abstained);
 
     const confWrap = el("div", "ap-conf-wrap");
-    const confVal = forecast.abstained
-      ? "WAIT"
-      : `${(forecast.confidence * 100).toFixed(0)}% conf`;
     const convictionText = formatConvictionLabel(forecast.confidence, forecast.abstained);
+    const confVal = forecast.abstained
+      ? convictionText
+      : `${(forecast.confidence * 100).toFixed(0)}% conf · ${convictionText}`;
     const regimeInfo = formatRegimeLabel(forecast.regime);
     const regimePill = el("div", `ap-regime-pill ap-mood-${regimeInfo.mood}`, regimeInfo.title);
     regimePill.title = `${regimeInfo.hint} · ${convictionText}`;
     confWrap.append(
-      el("div", "ap-conf-val", forecast.abstained ? confVal : `${confVal} · ${convictionText}`),
+      el("div", "ap-conf-val", confVal),
       regimePill
     );
 
@@ -343,13 +358,20 @@ export function createOverlay(options: {
     body.appendChild(probSection);
 
     // Indicator Consensus & Silver Correlation Strip
-    if (forecast.indicatorConsensus && forecast.indicatorConsensus.totalCount > 0) {
+    if (forecast.indicatorConsensus) {
       const ic = forecast.indicatorConsensus;
       const consBox = el("div", "ap-consensus-box");
-      const consRow = el("div", "ap-consensus-row");
+      const consRow = el("div", "ap-consensus-row ap-consensus-clickable");
+      consRow.title = "Click to toggle individual indicators";
+      consRow.addEventListener("click", () => {
+        techMode = !techMode;
+        techBtn.classList.toggle("ap-tech-active", techMode);
+        options.onToggleTech?.(techMode);
+        render(lastContext, lastForecast, lastLoading, lastError);
+      });
       consRow.append(
         el("span", "ap-consensus-title", `Indicators (${ic.totalCount})`),
-        el("span", "ap-consensus-counts", `${ic.buyCount} BUY · ${ic.sellCount} SELL · ${ic.neutralCount} NEUT`)
+        el("span", "ap-consensus-counts", `${ic.buyCount} BUY · ${ic.sellCount} SELL`)
       );
       consBox.appendChild(consRow);
 
@@ -445,9 +467,15 @@ export function createOverlay(options: {
           minute: "2-digit",
           second: "2-digit"
         });
+        const histLabel =
+          entry.abstained || entry.signal === "NEUTRAL"
+            ? "STAY NEUTRAL"
+            : entry.signal === "UP"
+            ? "BUY"
+            : "SELL";
         chip.title = entry.abstained
-          ? `${timeStr} · WAIT`
-          : `${timeStr} · ${entry.signal} ${(entry.confidence * 100).toFixed(0)}%`;
+          ? `${timeStr} · ${histLabel}`
+          : `${timeStr} · ${histLabel} ${(entry.confidence * 100).toFixed(0)}%`;
         dotsWrap.appendChild(chip);
       }
       histRow.appendChild(dotsWrap);
@@ -539,27 +567,64 @@ export function createOverlay(options: {
         techBox.appendChild(grid);
       }
 
-      // All Indicator Votes (15+ Consensus Breakdown)
-      if (forecast.indicatorConsensus && forecast.indicatorConsensus.indicators.length > 0) {
-        const ic = forecast.indicatorConsensus;
-        const votesHdr = el("div", "ap-section-title", `Indicator Votes (${formatConsensusSummary(ic)})`);
+      // All Indicator Votes (15+ Toggleable Consensus Breakdown)
+      const ic = forecast.indicatorConsensus ?? null;
+      const toggleRows = buildIndicatorToggleList({
+        enabledIndicators,
+        customIndicators,
+        consensus: ic
+      });
+      if (toggleRows.length > 0) {
+        const hdrText = ic ? `Indicator Votes (${formatConsensusSummary(ic)})` : "Indicators";
+        const votesHdr = el("div", "ap-section-title", hdrText);
         techBox.appendChild(votesHdr);
         const votesList = el("div", "ap-votes-list");
-        for (const ind of ic.indicators) {
-          const row = el("div", "ap-driver-row");
-          row.title = `${ind.category}: ${ind.reason}`;
-          const right = el("div", "ap-driver-right");
-          const pillCls =
-            ind.vote === "BUY"
-              ? "ap-pill-bull"
-              : ind.vote === "SELL"
-              ? "ap-pill-bear"
-              : "ap-pill-neut";
-          right.append(
-            el("span", "ap-driver-val", ind.valueText),
-            el("span", `ap-driver-pill ${pillCls}`, ind.vote)
+        for (const ind of toggleRows) {
+          const row = el(
+            "div",
+            ind.enabled
+              ? "ap-driver-row ap-ind-toggle-row"
+              : "ap-driver-row ap-ind-toggle-row ap-ind-disabled"
           );
-          row.append(el("span", "ap-driver-name", ind.name), right);
+          row.title = ind.reason ? `${ind.category}: ${ind.reason}` : ind.description;
+
+          const left = el("label", "ap-ind-toggle-label");
+          const cb = document.createElement("input");
+          cb.type = "checkbox";
+          cb.className = "ap-ind-checkbox";
+          cb.checked = ind.enabled;
+          cb.addEventListener("change", (e) => {
+            e.stopPropagation();
+            options.onToggleIndicator?.(ind.id, cb.checked, ind.isCustom);
+          });
+          left.append(cb, el("span", "ap-driver-name", ind.name));
+
+          const right = el("div", "ap-driver-right");
+          if (!ind.enabled) {
+            right.append(el("span", "ap-driver-val", "OFF"));
+          } else {
+            if (ind.valueText) {
+              right.append(el("span", "ap-driver-val", ind.valueText));
+            }
+            if (ind.vote === "BUY") {
+              right.append(el("span", "ap-driver-pill ap-pill-bull", "BUY"));
+            } else if (ind.vote === "SELL") {
+              right.append(el("span", "ap-driver-pill ap-pill-bear", "SELL"));
+            }
+          }
+
+          if (ind.isCustom && options.onRemoveCustomIndicator) {
+            const rmBtn = el("button", "ap-ind-remove-btn", "×");
+            rmBtn.type = "button";
+            rmBtn.title = "Remove custom indicator";
+            rmBtn.addEventListener("click", (e) => {
+              e.stopPropagation();
+              options.onRemoveCustomIndicator?.(ind.id);
+            });
+            right.appendChild(rmBtn);
+          }
+
+          row.append(left, right);
           votesList.appendChild(row);
         }
         techBox.appendChild(votesList);
@@ -610,11 +675,22 @@ export function createOverlay(options: {
     }
   }
 
+  function setIndicatorConfig(
+    nextEnabled: readonly string[],
+    nextCustom: readonly CustomIndicatorConfig[]
+  ): void {
+    enabledIndicators = [...nextEnabled];
+    customIndicators = nextCustom.map((c) => ({ ...c }));
+    if (lastContext || lastForecast) {
+      render(lastContext, lastForecast, lastLoading, lastError);
+    }
+  }
+
   function destroy(): void {
     window.removeEventListener("mousemove", onMouseMove);
     window.removeEventListener("mouseup", onMouseUp);
     root.remove();
   }
 
-  return { render, setVisible, setPosition, setTechMode, destroy };
+  return { render, setVisible, setPosition, setTechMode, setIndicatorConfig, destroy };
 }

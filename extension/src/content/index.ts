@@ -1,4 +1,10 @@
-import { DEFAULT_SETTINGS, type ChartContext, type ExtensionSettings, type ForecastResult } from "../types/market.ts";
+import {
+  DEFAULT_ENABLED_INDICATORS,
+  DEFAULT_SETTINGS,
+  type ChartContext,
+  type ExtensionSettings,
+  type ForecastResult
+} from "../types/market.ts";
 import { detectChartFromDocument } from "./detector.ts";
 import { createOverlay } from "./overlay.ts";
 
@@ -21,6 +27,37 @@ const overlay = createOverlay({
     settings.showTechnicalDetails = showTech;
     void chrome.storage.local.set({ settings }).catch(() => undefined);
   },
+  onToggleIndicator: async (id, enabled, isCustom) => {
+    if (isCustom) {
+      settings.customIndicators = (settings.customIndicators ?? []).map((c) =>
+        c.id === id ? { ...c, enabled } : c
+      );
+    } else {
+      const current = new Set(
+        Array.isArray(settings.enabledIndicators)
+          ? settings.enabledIndicators
+          : DEFAULT_ENABLED_INDICATORS
+      );
+      if (enabled) current.add(id);
+      else current.delete(id);
+      settings.enabledIndicators = Array.from(current);
+    }
+    overlay.setIndicatorConfig(
+      settings.enabledIndicators ?? DEFAULT_ENABLED_INDICATORS,
+      settings.customIndicators ?? []
+    );
+    await chrome.storage.local.set({ settings }).catch(() => undefined);
+    await evaluateCurrentChart(true);
+  },
+  onRemoveCustomIndicator: async (id) => {
+    settings.customIndicators = (settings.customIndicators ?? []).filter((c) => c.id !== id);
+    overlay.setIndicatorConfig(
+      settings.enabledIndicators ?? DEFAULT_ENABLED_INDICATORS,
+      settings.customIndicators ?? []
+    );
+    await chrome.storage.local.set({ settings }).catch(() => undefined);
+    await evaluateCurrentChart(true);
+  },
   onOpenOptions: () => {
     void chrome.runtime.sendMessage({ type: "OPEN_OPTIONS" }).catch(() => undefined);
   }
@@ -35,6 +72,12 @@ async function loadSettings(): Promise<void> {
     overlay.setVisible(settings.overlayEnabled);
     overlay.setPosition(settings.overlayPosition);
     overlay.setTechMode(Boolean(settings.showTechnicalDetails));
+    overlay.setIndicatorConfig(
+      Array.isArray(settings.enabledIndicators)
+        ? settings.enabledIndicators
+        : DEFAULT_ENABLED_INDICATORS,
+      settings.customIndicators ?? []
+    );
   } catch {
     // Ignore storage errors outside extension context
   }
@@ -162,6 +205,12 @@ chrome.storage.onChanged.addListener((changes, area) => {
       JSON.stringify(prev.enabledIndicators ?? []) !== JSON.stringify(next.enabledIndicators ?? []) ||
       JSON.stringify(prev.customIndicators ?? []) !== JSON.stringify(next.customIndicators ?? [])
     ) {
+      overlay.setIndicatorConfig(
+        Array.isArray(next.enabledIndicators)
+          ? next.enabledIndicators
+          : DEFAULT_ENABLED_INDICATORS,
+        next.customIndicators ?? []
+      );
       void evaluateCurrentChart(true);
     }
   }
