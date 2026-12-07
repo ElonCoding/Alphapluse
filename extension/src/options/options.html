@@ -10,7 +10,7 @@
     <main class="container">
       <h1>AlphaPulse Settings</h1>
       <p class="subtitle">
-        100% free &amp; open-source client-side directional overlay for TradingView. No API keys required.
+        100% free &amp; open-source client-side directional overlay across multiple trading &amp; charting platforms. No API keys required.
       </p>
 
       <form id="settings-form" class="card">
@@ -28,7 +28,7 @@
         <label class="field-col">
           <span>Timeframe Mode</span>
           <select id="timeframeMode">
-            <option value="chart_sync">Auto-Sync with TradingView Chart</option>
+            <option value="chart_sync">Auto-Sync with Active Chart</option>
             <option value="locked">Use Preferred Timeframe Below</option>
           </select>
         </label>
@@ -52,7 +52,7 @@
         <div class="section-divider"></div>
 
         <label class="field-row">
-          <span>Enable TradingView chart overlay</span>
+          <span>Enable chart overlay on supported platforms</span>
           <input id="overlayEnabled" type="checkbox" />
         </label>
 
@@ -120,6 +120,35 @@
             <button type="button" id="btn-add-custom" class="btn-secondary">+ Add Indicator</button>
           </div>
           <div id="custom-indicators-list" class="custom-list"></div>
+        </div>
+
+        <div class="section-divider"></div>
+
+        <div class="ind-header">
+          <div>
+            <h2>Supported Platforms (<span id="active-platform-count">22</span> active)</h2>
+            <p class="hint">
+              AlphaPulse runs across TradingView, Binance, Bybit, OKX, Coinbase, Yahoo Finance, Investing.com, DEX Screener, and more. Toggle which platforms are active.
+            </p>
+          </div>
+          <div class="ind-quick-btns">
+            <button type="button" id="btn-platforms-all" class="btn-xs">Enable All</button>
+            <button type="button" id="btn-platforms-clear" class="btn-xs">Clear</button>
+          </div>
+        </div>
+
+        <div id="platforms-list" class="ind-grid"></div>
+
+        <div class="custom-ind-section" style="margin-top: 14px;">
+          <h2>Custom Trading Sites (Any Other Platform)</h2>
+          <p class="hint">
+            Add any broker, DEX, or charting domain (e.g. <code>app.hyperliquid.xyz</code>, <code>dydx.exchange</code>, <code>www.etoro.com</code>) to auto-run AlphaPulse there.
+          </p>
+          <div class="custom-builder">
+            <input id="custom-domain-input" type="text" placeholder="e.g. app.hyperliquid.xyz" />
+            <button type="button" id="btn-add-custom-domain" class="btn-secondary">+ Add Site</button>
+          </div>
+          <div id="custom-domains-list" class="custom-list"></div>
         </div>
 
         <div class="actions">
