@@ -3,7 +3,8 @@ import type {
   DataSourceKind,
   DirectionSignal,
   FeatureContribution,
-  ForecastResult
+  ForecastResult,
+  IndicatorConsensus
 } from "../types/market.ts";
 
 export interface RegimeInfo {
@@ -247,10 +248,40 @@ export function buildPlainSummary(forecast: ForecastResult): string {
   const showMove = alignsWithSignal && Math.abs(forecast.expectedReturn) >= 0.00005;
   const moveSuffix = showMove ? ` (est. ${formatPercent(forecast.expectedReturn, true, 2)})` : "";
 
+  const ic = forecast.indicatorConsensus;
+  const consensusSuffix =
+    ic && ic.totalCount > 0
+      ? ` · ${ic.buyCount}/${ic.totalCount} BUY`
+      : "";
+
   if (forecast.signal === "UP") {
-    return `${conf}% chance next bar closes higher · ${regime.title}${moveSuffix}.`;
+    return `${conf}% chance next bar closes higher · ${regime.title}${moveSuffix}${consensusSuffix}.`;
   }
-  return `${conf}% chance next bar closes lower · ${regime.title}${moveSuffix}.`;
+  return `${conf}% chance next bar closes lower · ${regime.title}${moveSuffix}${
+    ic && ic.totalCount > 0 ? ` · ${ic.sellCount}/${ic.totalCount} SELL` : ""
+  }.`;
+}
+
+export function formatConsensusSummary(consensus: IndicatorConsensus): string {
+  const verdict =
+    consensus.consensusSignal === "UP"
+      ? "BUY"
+      : consensus.consensusSignal === "DOWN"
+      ? "SELL"
+      : "NEUTRAL";
+  return `${consensus.buyCount} BUY · ${consensus.sellCount} SELL · ${consensus.neutralCount} NEUTRAL (${consensus.totalCount} active → ${verdict})`;
+}
+
+export function formatSilverBadge(consensus: IndicatorConsensus): string | null {
+  const sc = consensus.silverCorrelation;
+  if (!sc) return null;
+  const dir =
+    sc.alignment === "same"
+      ? "Same as Silver"
+      : sc.alignment === "inverse"
+      ? "Inverse to Silver"
+      : "Uncorrelated";
+  return `Silver (${sc.correlation >= 0 ? "+" : ""}${sc.correlation.toFixed(2)}): ${dir} → ${sc.vote}`;
 }
 
 export function formatDriverDisplay(c: FeatureContribution): DriverDisplay {

@@ -1,7 +1,9 @@
+import { isSilverSymbol } from "../engine/consensus.ts";
 import { DomPriceBuffer, fetchPublicCandles } from "../engine/dataSource.ts";
 import { extractFeatures } from "../engine/features.ts";
 import { predictDirection } from "../engine/model.ts";
 import {
+  DEFAULT_ENABLED_INDICATORS,
   DEFAULT_SETTINGS,
   type Candle,
   type ChartContext,
@@ -58,14 +60,34 @@ function updateBadge(forecast: ForecastResult, tabId?: number): void {
 async function handleAnalyzeChart(ctx: ChartContext, tabId?: number): Promise<ForecastResult> {
   await ensureDomBufferHydrated();
   const settings = await getSettings();
-  const fetched = await fetchPublicCandles({
-    symbol: ctx.symbol,
-    exchange: ctx.exchange,
-    interval: ctx.interval,
-    lastPrice: ctx.lastPrice,
-    preferPublicFeed: settings.preferPublicFeed,
-    domBuffer
-  });
+  const enabledIndicators = Array.isArray(settings.enabledIndicators)
+    ? settings.enabledIndicators
+    : DEFAULT_ENABLED_INDICATORS;
+  const needSilver =
+    settings.preferPublicFeed &&
+    enabledIndicators.includes("silverCorr") &&
+    !isSilverSymbol(ctx.symbol);
+
+  const [fetched, silverFetched] = await Promise.all([
+    fetchPublicCandles({
+      symbol: ctx.symbol,
+      exchange: ctx.exchange,
+      interval: ctx.interval,
+      lastPrice: ctx.lastPrice,
+      preferPublicFeed: settings.preferPublicFeed,
+      domBuffer
+    }),
+    needSilver
+      ? fetchPublicCandles({
+          symbol: "SILVER",
+          exchange: "COMEX",
+          interval: ctx.interval,
+          lastPrice: null,
+          preferPublicFeed: true,
+          domBuffer: new DomPriceBuffer()
+        }).catch(() => null)
+      : Promise.resolve(null)
+  ]);
 
   if (fetched.dataSource === "dom_fallback") {
     if (settings.preferPublicFeed) {
@@ -89,6 +111,10 @@ async function handleAnalyzeChart(ctx: ChartContext, tabId?: number): Promise<Fo
     interval: ctx.interval,
     features,
     candles: fetched.candles,
+    silverCandles: silverFetched?.candles ?? null,
+    enabledIndicators,
+    customIndicators: settings.customIndicators ?? [],
+    consensusMajorityRatio: settings.consensusMajorityRatio ?? 0.5,
     candleCount: fetched.candles.length,
     lastCandleTime: lastCandle ? lastCandle.closeTime : null,
     freshnessMs: fetched.freshnessMs,

@@ -1,5 +1,6 @@
 import type {
   Candle,
+  CustomIndicatorConfig,
   DataQualityStatus,
   DataSourceKind,
   DirectionSignal,
@@ -9,6 +10,7 @@ import type {
   ModelWeights,
   PriceContextSummary
 } from "../types/market.ts";
+import { evaluateIndicatorConsensus } from "./consensus.ts";
 import { scaleFeatures } from "./features.ts";
 import { predictKnnEuclidean } from "./knn.ts";
 import defaultWeights from "./weights.json" with { type: "json" };
@@ -21,6 +23,10 @@ export interface PredictInput {
   interval: string;
   features: FeatureVector | null;
   candles?: readonly Candle[];
+  silverCandles?: readonly Candle[] | null;
+  enabledIndicators?: readonly string[];
+  customIndicators?: readonly CustomIndicatorConfig[];
+  consensusMajorityRatio?: number;
   candleCount: number;
   lastCandleTime: number | null;
   freshnessMs: number;
@@ -167,8 +173,18 @@ export function predictDirection(input: PredictInput): ForecastResult {
 
   const linearProbs = softmax3(zUp, zDown, 0);
   const knn = input.candles ? predictKnnEuclidean(input.candles, input.features) : null;
+  const consensus = input.candles
+    ? evaluateIndicatorConsensus({
+        candles: input.candles,
+        silverCandles: input.silverCandles,
+        symbol: input.symbol,
+        enabledIndicators: input.enabledIndicators,
+        customIndicators: input.customIndicators,
+        consensusMajorityRatio: input.consensusMajorityRatio
+      })
+    : null;
 
-  const probs = knn
+  let probs = knn
     ? {
         up: 0.55 * linearProbs.up + 0.45 * knn.pUp,
         down: 0.55 * linearProbs.down + 0.45 * knn.pDown,
@@ -176,14 +192,38 @@ export function predictDirection(input: PredictInput): ForecastResult {
       }
     : linearProbs;
 
-  const topProb = Math.max(probs.up, probs.down);
+  if (consensus && consensus.totalCount > 0) {
+    const cUp = consensus.buyCount / consensus.totalCount;
+    const cDown = consensus.sellCount / consensus.totalCount;
+    const cFlat = consensus.neutralCount / consensus.totalCount;
+    probs = knn
+      ? {
+          up: 0.35 * linearProbs.up + 0.30 * knn.pUp + 0.35 * cUp,
+          down: 0.35 * linearProbs.down + 0.30 * knn.pDown + 0.35 * cDown,
+          flat: 0.35 * linearProbs.flat + 0.30 * knn.pFlat + 0.35 * cFlat
+        }
+      : {
+          up: 0.55 * linearProbs.up + 0.45 * cUp,
+          down: 0.55 * linearProbs.down + 0.45 * cDown,
+          flat: 0.55 * linearProbs.flat + 0.45 * cFlat
+        };
+  }
+
+  let topProb = Math.max(probs.up, probs.down);
   const margin = Math.abs(probs.up - probs.down);
 
   let signal: DirectionSignal = "NEUTRAL";
   let abstained = false;
   let abstainReason: string | null = null;
 
-  if (topProb < abstainThreshold || margin < 0.06) {
+  if (consensus && consensus.consensusSignal !== "NEUTRAL") {
+    signal = consensus.consensusSignal;
+    abstained = false;
+    topProb = Math.max(
+      topProb,
+      signal === "UP" ? consensus.buyRatio : consensus.sellRatio
+    );
+  } else if (topProb < abstainThreshold || margin < 0.06) {
     abstained = true;
     abstainReason = `Low directional edge (max P=${(topProb * 100).toFixed(1)}%, threshold=${(abstainThreshold * 100).toFixed(0)}%).`;
   } else {
@@ -258,6 +298,7 @@ export function predictDirection(input: PredictInput): ForecastResult {
         : null
     },
     priceContext,
+    indicatorConsensus: consensus,
     generatedAt: now
   };
 }
