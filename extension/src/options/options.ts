@@ -2,6 +2,7 @@ import { DEFAULT_SETTINGS, type ExtensionSettings } from "../types/market.ts";
 
 const form = document.getElementById("settings-form") as HTMLFormElement;
 const overlayEnabledEl = document.getElementById("overlayEnabled") as HTMLInputElement;
+const showTechnicalDetailsEl = document.getElementById("showTechnicalDetails") as HTMLInputElement;
 const preferPublicFeedEl = document.getElementById("preferPublicFeed") as HTMLInputElement;
 const abstainThresholdEl = document.getElementById("abstainThreshold") as HTMLInputElement;
 const abstainValEl = document.getElementById("abstainVal")!;
@@ -11,6 +12,7 @@ const statusMsgEl = document.getElementById("status-msg")!;
 
 function applyToForm(s: ExtensionSettings): void {
   overlayEnabledEl.checked = s.overlayEnabled;
+  showTechnicalDetailsEl.checked = Boolean(s.showTechnicalDetails);
   preferPublicFeedEl.checked = s.preferPublicFeed;
   abstainThresholdEl.value = String(s.abstainThreshold);
   abstainValEl.textContent = `${Math.round(s.abstainThreshold * 100)}%`;
@@ -27,6 +29,7 @@ form.addEventListener("submit", async (e) => {
   const existing: ExtensionSettings = { ...DEFAULT_SETTINGS, ...(stored.settings ?? {}) };
   const next: ExtensionSettings = {
     overlayEnabled: overlayEnabledEl.checked,
+    showTechnicalDetails: showTechnicalDetailsEl.checked,
     preferPublicFeed: preferPublicFeedEl.checked,
     abstainThreshold: Math.min(0.8, Math.max(0.45, Number(abstainThresholdEl.value))),
     refreshIntervalSec: Math.min(300, Math.max(10, Number(refreshIntervalSecEl.value) || 15)),

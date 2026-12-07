@@ -10,19 +10,65 @@
     <main class="popup">
       <header class="header">
         <div class="brand">
-          <span class="dot"></span>
+          <span id="status-dot" class="dot dot-idle"></span>
           <span>AlphaPulse</span>
+          <span class="ai-pill">AI</span>
         </div>
-        <span class="tag">100% Free · Local AI</span>
+        <div class="header-right">
+          <button id="toggle-tech" type="button" class="tech-btn" title="Toggle technical metrics">Tech</button>
+          <button id="refresh-btn" type="button" class="icon-btn" title="Refresh active chart">↻</button>
+          <span class="tag">100% Free</span>
+        </div>
       </header>
 
       <section id="status-section" class="card">
-        <div id="chart-meta" class="meta">Open a TradingView chart to auto-detect.</div>
-        <div id="signal-row" class="signal-row">
-          <span id="signal-text" class="signal-neutral">--</span>
-          <span id="confidence-text" class="confidence">--</span>
+        <div class="meta-row">
+          <span id="chart-meta" class="meta">Open a TradingView chart to auto-detect.</span>
+          <span id="price-text" class="price-text">--</span>
         </div>
-        <div id="prob-text" class="sub">Probabilities: --</div>
+
+        <div id="signal-box" class="signal-box signal-box-neutral">
+          <div class="signal-row">
+            <span id="signal-text" class="signal-neutral">--</span>
+            <div class="conf-col">
+              <span id="confidence-text" class="confidence">--</span>
+              <span id="regime-pill" class="regime-pill">--</span>
+            </div>
+          </div>
+          <div id="summary-text" class="summary-text">Waiting for active TradingView chart...</div>
+        </div>
+
+        <div class="prob-wrap">
+          <div class="prob-bar">
+            <div id="prob-up-bar" class="prob-up" style="width: 33%"></div>
+            <div id="prob-flat-bar" class="prob-flat" style="width: 34%"></div>
+            <div id="prob-down-bar" class="prob-down" style="width: 33%"></div>
+          </div>
+          <div id="prob-text" class="prob-labels">
+            <span class="lbl-up">↑ Up --</span>
+            <span class="lbl-flat">→ Flat --</span>
+            <span class="lbl-down">↓ Down --</span>
+          </div>
+        </div>
+
+        <div id="pulse-strip" class="pulse-strip hidden">
+          <div id="spark-wrap" class="spark-wrap" title="Recent price trend (last 24 finalized candles)"></div>
+          <div class="quick-metrics">
+            <div class="qm-row">
+              <span class="qm-lbl">Est. Move</span>
+              <span id="est-move-val" class="qm-val">--</span>
+            </div>
+            <div class="qm-row">
+              <span class="qm-lbl">Volatility</span>
+              <span id="vol-val" class="qm-val">--</span>
+            </div>
+          </div>
+        </div>
+
+        <div id="drivers-box" class="drivers-box hidden"></div>
+
+        <div id="tech-box" class="tech-box hidden"></div>
+
         <div id="source-text" class="sub">Source: --</div>
       </section>
 

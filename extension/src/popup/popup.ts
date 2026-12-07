@@ -1,15 +1,114 @@
-import { DEFAULT_SETTINGS, type ChartContext, type ExtensionSettings, type ForecastResult } from "../types/market.ts";
+import {
+  buildPlainSummary,
+  computeSparklineGeometry,
+  formatConvictionLabel,
+  formatDataSourceLabel,
+  formatDriverDisplay,
+  formatFreshness,
+  formatPercent,
+  formatPrice,
+  formatQualityLabel,
+  formatRegimeLabel,
+  formatSignalTitle,
+  getIndicatorTooltip
+} from "../engine/presentation.ts";
+import {
+  DEFAULT_SETTINGS,
+  type ChartContext,
+  type DirectionSignal,
+  type ExtensionSettings,
+  type ForecastResult
+} from "../types/market.ts";
 
+const statusDotEl = document.getElementById("status-dot")!;
+const toggleTechBtn = document.getElementById("toggle-tech")!;
+const refreshBtn = document.getElementById("refresh-btn") as HTMLButtonElement;
 const chartMetaEl = document.getElementById("chart-meta")!;
+const priceTextEl = document.getElementById("price-text")!;
+const signalBoxEl = document.getElementById("signal-box")!;
 const signalTextEl = document.getElementById("signal-text")!;
 const confidenceTextEl = document.getElementById("confidence-text")!;
+const regimePillEl = document.getElementById("regime-pill")!;
+const summaryTextEl = document.getElementById("summary-text")!;
+const probUpBarEl = document.getElementById("prob-up-bar")!;
+const probFlatBarEl = document.getElementById("prob-flat-bar")!;
+const probDownBarEl = document.getElementById("prob-down-bar")!;
 const probTextEl = document.getElementById("prob-text")!;
+const pulseStripEl = document.getElementById("pulse-strip")!;
+const sparkWrapEl = document.getElementById("spark-wrap")!;
+const estMoveValEl = document.getElementById("est-move-val")!;
+const volValEl = document.getElementById("vol-val")!;
+const driversBoxEl = document.getElementById("drivers-box")!;
+const techBoxEl = document.getElementById("tech-box")!;
 const sourceTextEl = document.getElementById("source-text")!;
 const toggleOverlayEl = document.getElementById("toggle-overlay") as HTMLInputElement;
 const openTvBtn = document.getElementById("open-tv")!;
 const openOptionsBtn = document.getElementById("open-options")!;
 
+let currentContext: ChartContext | null = null;
+let currentForecast: ForecastResult | null = null;
+let showTech = false;
+
+function el<K extends keyof HTMLElementTagNameMap>(
+  tag: K,
+  className?: string,
+  text?: string
+): HTMLElementTagNameMap[K] {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+function buildSparklineSvg(closes: number[], signal: DirectionSignal, abstained: boolean): SVGSVGElement | null {
+  const geom = computeSparklineGeometry(closes, 140, 28, 2, 3);
+  if (!geom) return null;
+
+  const strokeColor =
+    abstained || signal === "NEUTRAL"
+      ? "#38bdf8"
+      : signal === "UP"
+      ? "#10b981"
+      : "#f43f5e";
+  const fillColor =
+    abstained || signal === "NEUTRAL"
+      ? "rgba(56, 189, 248, 0.14)"
+      : signal === "UP"
+      ? "rgba(16, 185, 129, 0.16)"
+      : "rgba(244, 63, 94, 0.16)";
+
+  const svgNS = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(svgNS, "svg");
+  svg.setAttribute("viewBox", `0 0 ${geom.width} ${geom.height}`);
+  svg.setAttribute("class", "sparkline-svg");
+  svg.setAttribute("aria-hidden", "true");
+
+  const area = document.createElementNS(svgNS, "path");
+  area.setAttribute("d", geom.areaPath);
+  area.setAttribute("fill", fillColor);
+
+  const polyline = document.createElementNS(svgNS, "polyline");
+  polyline.setAttribute("points", geom.pointsAttr);
+  polyline.setAttribute("fill", "none");
+  polyline.setAttribute("stroke", strokeColor);
+  polyline.setAttribute("stroke-width", "1.75");
+  polyline.setAttribute("stroke-linecap", "round");
+  polyline.setAttribute("stroke-linejoin", "round");
+
+  const dot = document.createElementNS(svgNS, "circle");
+  dot.setAttribute("cx", geom.lastX.toFixed(1));
+  dot.setAttribute("cy", geom.lastY.toFixed(1));
+  dot.setAttribute("r", "2.4");
+  dot.setAttribute("fill", strokeColor);
+
+  svg.append(area, polyline, dot);
+  return svg;
+}
+
 function renderState(context: ChartContext | null, forecast: ForecastResult | null): void {
+  currentContext = context;
+  currentForecast = forecast;
+
   if (context) {
     chartMetaEl.textContent = `${context.symbol} · ${context.interval} (${context.exchange})`;
   } else if (forecast) {
@@ -18,41 +117,210 @@ function renderState(context: ChartContext | null, forecast: ForecastResult | nu
     chartMetaEl.textContent = "Open a TradingView chart to auto-detect.";
   }
 
+  const livePrice = context?.lastPrice ?? forecast?.priceContext?.currentClose ?? null;
+  priceTextEl.textContent = formatPrice(livePrice);
+
   if (!forecast) {
+    statusDotEl.className = "dot dot-idle";
+    signalBoxEl.className = "signal-box signal-box-neutral";
     signalTextEl.textContent = "--";
     signalTextEl.className = "signal-neutral";
     confidenceTextEl.textContent = "--";
-    probTextEl.textContent = "Probabilities: --";
+    regimePillEl.textContent = "Waiting";
+    regimePillEl.className = "regime-pill mood-neutral";
+    summaryTextEl.textContent = "Open any TradingView chart to see live directional probabilities.";
+    probUpBarEl.style.width = "33%";
+    probFlatBarEl.style.width = "34%";
+    probDownBarEl.style.width = "33%";
+    probTextEl.replaceChildren(
+      el("span", "lbl-up", "↑ Up --"),
+      el("span", "lbl-flat", "→ Flat --"),
+      el("span", "lbl-down", "↓ Down --")
+    );
+    pulseStripEl.classList.add("hidden");
+    driversBoxEl.classList.add("hidden");
+    techBoxEl.classList.add("hidden");
     sourceTextEl.textContent = "Source: waiting";
     return;
   }
 
-  signalTextEl.textContent =
-    forecast.signal === "UP"
-      ? "▲ UP"
-      : forecast.signal === "DOWN"
-      ? "▼ DOWN"
-      : "◆ NEUTRAL";
+  const qInfo = formatQualityLabel(forecast.dataQuality);
+  statusDotEl.className = `dot dot-${qInfo.tone}`;
 
+  signalBoxEl.className =
+    forecast.abstained || forecast.signal === "NEUTRAL"
+      ? "signal-box signal-box-neutral"
+      : forecast.signal === "UP"
+      ? "signal-box signal-box-up"
+      : "signal-box signal-box-down";
+
+  signalTextEl.textContent = formatSignalTitle(forecast.signal, forecast.abstained);
   signalTextEl.className =
-    forecast.signal === "UP"
+    forecast.abstained || forecast.signal === "NEUTRAL"
+      ? "signal-neutral"
+      : forecast.signal === "UP"
       ? "signal-up"
-      : forecast.signal === "DOWN"
-      ? "signal-down"
-      : "signal-neutral";
+      : "signal-down";
 
+  const convictionText = formatConvictionLabel(forecast.confidence, forecast.abstained);
   confidenceTextEl.textContent = forecast.abstained
-    ? "ABSTAIN"
-    : `${(forecast.confidence * 100).toFixed(1)}%`;
+    ? "WAIT"
+    : `${(forecast.confidence * 100).toFixed(0)}% conf · ${convictionText}`;
+  const regimeInfo = formatRegimeLabel(forecast.regime);
+  regimePillEl.textContent = regimeInfo.title;
+  regimePillEl.className = `regime-pill mood-${regimeInfo.mood}`;
+  regimePillEl.title = regimeInfo.hint;
+  summaryTextEl.textContent = buildPlainSummary(forecast);
 
-  probTextEl.textContent = `Up ${(forecast.probabilities.up * 100).toFixed(0)}% · Flat ${(forecast.probabilities.flat * 100).toFixed(0)}% · Down ${(forecast.probabilities.down * 100).toFixed(0)}%`;
-  sourceTextEl.textContent = `Source: ${forecast.dataSource} (${forecast.dataQuality}) · v${forecast.modelVersion}`;
+  probUpBarEl.style.width = `${(forecast.probabilities.up * 100).toFixed(1)}%`;
+  probFlatBarEl.style.width = `${(forecast.probabilities.flat * 100).toFixed(1)}%`;
+  probDownBarEl.style.width = `${(forecast.probabilities.down * 100).toFixed(1)}%`;
+
+  probTextEl.replaceChildren(
+    el("span", "lbl-up", `↑ Up ${(forecast.probabilities.up * 100).toFixed(0)}%`),
+    el("span", "lbl-flat", `→ Flat ${(forecast.probabilities.flat * 100).toFixed(0)}%`),
+    el("span", "lbl-down", `↓ Down ${(forecast.probabilities.down * 100).toFixed(0)}%`)
+  );
+
+  // Sparkline + Est. Move / Volatility
+  sparkWrapEl.replaceChildren();
+  if (forecast.priceContext?.recentCloses.length || forecast.volatilityEstimate > 0) {
+    pulseStripEl.classList.remove("hidden");
+    const svg = forecast.priceContext?.recentCloses
+      ? buildSparklineSvg(forecast.priceContext.recentCloses, forecast.signal, forecast.abstained)
+      : null;
+    if (svg) {
+      sparkWrapEl.appendChild(svg);
+    } else {
+      sparkWrapEl.appendChild(el("span", "muted-xs", "No chart history"));
+    }
+    estMoveValEl.textContent = formatPercent(forecast.expectedReturn, true, 2);
+    estMoveValEl.className =
+      forecast.expectedReturn > 0.00005
+        ? "qm-val lbl-up"
+        : forecast.expectedReturn < -0.00005
+        ? "qm-val lbl-down"
+        : "qm-val";
+    volValEl.textContent = formatPercent(forecast.volatilityEstimate, false, 2);
+  } else {
+    pulseStripEl.classList.add("hidden");
+  }
+
+  // Top drivers
+  driversBoxEl.replaceChildren();
+  if (forecast.contributions.length > 0) {
+    driversBoxEl.classList.remove("hidden");
+    for (const c of forecast.contributions) {
+      const d = formatDriverDisplay(c);
+      const row = el("div", "driver-row");
+      row.title = getIndicatorTooltip(c.feature);
+      const right = el("div", "driver-right");
+      const pillCls =
+        d.impact === "bullish" ? "pill-bull" : d.impact === "bearish" ? "pill-bear" : "pill-neut";
+      right.append(
+        el("span", "driver-val", d.valueText),
+        el("span", `driver-pill ${pillCls}`, d.impactLabel)
+      );
+      row.append(el("span", "driver-name", d.label), right);
+      driversBoxEl.appendChild(row);
+    }
+  } else {
+    driversBoxEl.classList.add("hidden");
+  }
+
+  // Technical metrics
+  techBoxEl.replaceChildren();
+  if (showTech && (forecast.features || forecast.modelBreakdown || forecast.priceContext)) {
+    techBoxEl.classList.remove("hidden");
+
+    if (forecast.modelBreakdown) {
+      const mb = forecast.modelBreakdown;
+      const ensCard = el("div", "tech-card");
+      const linRow = el("div", "tech-line");
+      linRow.append(
+        el("span", "tech-k", "Linear Softmax"),
+        el(
+          "span",
+          "tech-v",
+          `↑${(mb.linear.up * 100).toFixed(0)}% · →${(mb.linear.flat * 100).toFixed(0)}% · ↓${(mb.linear.down * 100).toFixed(0)}%`
+        )
+      );
+      ensCard.appendChild(linRow);
+
+      if (mb.knn) {
+        const knnRow = el("div", "tech-line");
+        knnRow.append(
+          el("span", "tech-k", `kNN (k=${mb.knn.neighborCount}, d=${mb.knn.meanDistance.toFixed(2)})`),
+          el(
+            "span",
+            "tech-v",
+            `↑${(mb.knn.up * 100).toFixed(0)}% · →${(mb.knn.flat * 100).toFixed(0)}% · ↓${(mb.knn.down * 100).toFixed(0)}%`
+          )
+        );
+        ensCard.appendChild(knnRow);
+      }
+      techBoxEl.appendChild(ensCard);
+    }
+
+    if (forecast.priceContext) {
+      const pc = forecast.priceContext;
+      const rangeCard = el("div", "tech-card");
+      const rangeHdr = el("div", "tech-line");
+      rangeHdr.append(
+        el("span", "tech-k", "20-Bar Range"),
+        el("span", "tech-v", `${Math.round(pc.rangePosition * 100)}% pos`)
+      );
+      const track = el("div", "range-track");
+      const fill = el("div", "range-fill");
+      fill.style.width = `${(pc.rangePosition * 100).toFixed(1)}%`;
+      const thumb = el("div", "range-thumb");
+      thumb.style.left = `${(pc.rangePosition * 100).toFixed(1)}%`;
+      track.append(fill, thumb);
+      const bounds = el("div", "range-bounds");
+      bounds.append(
+        el("span", undefined, `L: ${formatPrice(pc.low20)}`),
+        el("span", undefined, `H: ${formatPrice(pc.high20)}`)
+      );
+      rangeCard.append(rangeHdr, track, bounds);
+      techBoxEl.appendChild(rangeCard);
+    }
+
+    if (forecast.features) {
+      const f = forecast.features;
+      const grid = el("div", "tech-grid");
+      const cells: Array<[string, string, string]> = [
+        ["RSI (14)", f.rsi14.toFixed(1), "rsi14"],
+        ["EMA 9/21", formatPercent(f.emaFastSlowSpread, true, 2), "emaFastSlowSpread"],
+        ["MACD Hist", f.macdHistogram.toFixed(4), "macdHistogram"],
+        ["Boll Z", `${f.bollingerZ >= 0 ? "+" : ""}${f.bollingerZ.toFixed(2)}σ`, "bollingerZ"],
+        ["ATR (14)", formatPercent(f.atrNormalized, false, 2), "atrNormalized"],
+        ["Realized Vol", formatPercent(f.realizedVol12, false, 2), "realizedVol12"],
+        ["Vol Z (20)", `${f.volumeZ20 >= 0 ? "+" : ""}${f.volumeZ20.toFixed(2)}σ`, "volumeZ20"],
+        ["Ret 1-bar", formatPercent(f.logReturn1, true, 2), "logReturn1"],
+        ["Ret 3-bar", formatPercent(f.logReturn3, true, 2), "logReturn3"],
+        ["Ret 6-bar", formatPercent(f.logReturn6, true, 2), "logReturn6"]
+      ];
+      for (const [k, v, key] of cells) {
+        const cell = el("div", "tech-cell");
+        cell.title = getIndicatorTooltip(key);
+        cell.append(el("span", "tech-k", k), el("span", "tech-v", v));
+        grid.appendChild(cell);
+      }
+      techBoxEl.appendChild(grid);
+    }
+  } else {
+    techBoxEl.classList.add("hidden");
+  }
+
+  sourceTextEl.textContent = `${formatDataSourceLabel(forecast.dataSource)} · ${qInfo.label} · ${forecast.candleCount} bars (${formatFreshness(forecast.freshnessMs)}) · v${forecast.modelVersion}`;
 }
 
 async function init(): Promise<void> {
   const stored = await chrome.storage.local.get(["settings", "lastForecast", "lastContext"]);
   const settings: ExtensionSettings = { ...DEFAULT_SETTINGS, ...(stored.settings ?? {}) };
   toggleOverlayEl.checked = settings.overlayEnabled;
+  showTech = Boolean(settings.showTechnicalDetails);
+  toggleTechBtn.classList.toggle("active", showTech);
 
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   if (tab?.id && tab.url?.includes("tradingview.com")) {
@@ -75,6 +343,36 @@ async function init(): Promise<void> {
     (stored.lastForecast as ForecastResult | undefined) ?? null
   );
 }
+
+refreshBtn.addEventListener("click", async () => {
+  refreshBtn.classList.add("spinning");
+  try {
+    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    if (tab?.id && tab.url?.includes("tradingview.com")) {
+      const res = (await chrome.tabs.sendMessage(tab.id, { type: "REFRESH_CHART" })) as {
+        context?: ChartContext | null;
+        forecast?: ForecastResult | null;
+      };
+      if (res) {
+        renderState(res.context ?? null, res.forecast ?? null);
+      }
+    }
+  } catch {
+    // Ignore if no active TradingView tab
+  } finally {
+    refreshBtn.classList.remove("spinning");
+  }
+});
+
+toggleTechBtn.addEventListener("click", async () => {
+  showTech = !showTech;
+  toggleTechBtn.classList.toggle("active", showTech);
+  const stored = await chrome.storage.local.get(["settings"]);
+  const settings: ExtensionSettings = { ...DEFAULT_SETTINGS, ...(stored.settings ?? {}) };
+  settings.showTechnicalDetails = showTech;
+  await chrome.storage.local.set({ settings });
+  renderState(currentContext, currentForecast);
+});
 
 toggleOverlayEl.addEventListener("change", async () => {
   const stored = await chrome.storage.local.get(["settings"]);
