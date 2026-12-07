@@ -1,18 +1,16 @@
 {
   "manifest_version": 3,
-  "name": "AlphaPulse — Free AI Chart Direction Overlay",
+  "name": "AlphaPulse — Free Multi-Platform AI Chart Direction Overlay",
   "version": "0.1.0",
-  "description": "Free, open-source TradingView chart auto-detector and client-side AI/ML directional overlay. Zero paid APIs.",
+  "description": "Free, open-source universal AI chart auto-detector and directional overlay for TradingView, Binomo, Binance, Bybit, OKX, Coinbase, Yahoo Finance, and any trading platform. Zero paid APIs.",
   "permissions": [
     "storage",
-    "activeTab"
+    "activeTab",
+    "scripting"
   ],
   "host_permissions": [
-    "https://*.tradingview.com/*",
-    "https://api.binance.com/*",
-    "https://data-api.binance.vision/*",
-    "https://query1.finance.yahoo.com/*",
-    "https://query2.finance.yahoo.com/*"
+    "https://*/*",
+    "http://*/*"
   ],
   "action": {
     "default_popup": "popup/popup.html",
@@ -34,8 +32,8 @@
   "content_scripts": [
     {
       "matches": [
-        "https://www.tradingview.com/*",
-        "https://*.tradingview.com/*"
+        "https://*/*",
+        "http://*/*"
       ],
       "js": [
         "content/index.js"
