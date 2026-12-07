@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   buildPlainSummary,
   computeSparklineGeometry,
+  formatConsensusSummary,
   formatConvictionLabel,
   formatDataSourceLabel,
   formatDriverDisplay,
@@ -12,6 +13,7 @@ import {
   formatQualityLabel,
   formatRegimeLabel,
   formatSignalTitle,
+  formatSilverBadge,
   getIndicatorTooltip
 } from "../src/engine/presentation.ts";
 import type { ForecastResult } from "../src/types/market.ts";
@@ -72,9 +74,70 @@ describe("presentation helpers", () => {
     assert.equal(formatFreshness(4500), "5s");
     assert.equal(formatFreshness(120_000), "2m");
 
-    assert.equal(formatSignalTitle("UP", false), "▲ BULLISH");
-    assert.equal(formatSignalTitle("DOWN", false), "▼ BEARISH");
-    assert.equal(formatSignalTitle("UP", true), "◆ WAIT / NEUTRAL");
+    assert.equal(formatSignalTitle("UP", false), "▲ BUY");
+    assert.equal(formatSignalTitle("DOWN", false), "▼ SELL");
+    assert.equal(formatSignalTitle("UP", true), "◆ STAY NEUTRAL");
+    assert.equal(formatSignalTitle("NEUTRAL", false), "◆ STAY NEUTRAL");
+
+    const consBuy = formatConsensusSummary({
+      buyCount: 9,
+      sellCount: 3,
+      neutralCount: 3,
+      totalCount: 15,
+      consensusSignal: "UP",
+      buyRatio: 0.6,
+      sellRatio: 0.2,
+      agreementPct: 0.6,
+      silverCorrelation: {
+        correlation: 0.12,
+        alignment: "neutral",
+        silverReturn: 0.001,
+        vote: "NEUTRAL"
+      },
+      indicators: []
+    });
+    assert.equal(consBuy, "9 BUY · 3 SELL (15 active → BUY)");
+    assert.doesNotMatch(consBuy, /NEUTRAL/);
+
+    const consStayNeutral = formatConsensusSummary({
+      buyCount: 4,
+      sellCount: 4,
+      neutralCount: 7,
+      totalCount: 15,
+      consensusSignal: "NEUTRAL",
+      buyRatio: 4 / 15,
+      sellRatio: 4 / 15,
+      agreementPct: 4 / 15,
+      silverCorrelation: {
+        correlation: 0.85,
+        alignment: "same",
+        silverReturn: 0.01,
+        vote: "BUY"
+      },
+      indicators: []
+    });
+    assert.equal(consStayNeutral, "4 BUY · 4 SELL (15 active → STAY NEUTRAL)");
+
+    assert.equal(
+      formatSilverBadge({
+        buyCount: 0,
+        sellCount: 0,
+        neutralCount: 1,
+        totalCount: 1,
+        consensusSignal: "NEUTRAL",
+        buyRatio: 0,
+        sellRatio: 0,
+        agreementPct: 0,
+        silverCorrelation: {
+          correlation: 0.12,
+          alignment: "neutral",
+          silverReturn: 0.001,
+          vote: "NEUTRAL"
+        },
+        indicators: []
+      }),
+      "Silver (+0.12): Uncorrelated"
+    );
   });
 
   it("builds intuitive plain-English summaries for every forecast state", () => {
@@ -142,6 +205,7 @@ describe("presentation helpers", () => {
       value: 0.35
     });
     assert.equal(boll.valueText, "+0.35σ");
+    assert.equal(boll.impactLabel, "STAY NEUTRAL");
   });
 
   it("omits contradictory expectedReturn in buildPlainSummary and formats conviction/tooltips", () => {

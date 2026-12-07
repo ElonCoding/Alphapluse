@@ -893,3 +893,67 @@ export function evaluateIndicatorConsensus(input: {
     indicators
   };
 }
+
+export interface IndicatorToggleRow {
+  id: string;
+  name: string;
+  category: IndicatorCategory;
+  description: string;
+  enabled: boolean;
+  isCustom: boolean;
+  vote: IndicatorVote | null;
+  valueText: string | null;
+  reason: string | null;
+}
+
+export function buildIndicatorToggleList(input: {
+  enabledIndicators?: readonly string[];
+  customIndicators?: readonly CustomIndicatorConfig[];
+  consensus?: IndicatorConsensus | null;
+}): IndicatorToggleRow[] {
+  const enabledSet = new Set(
+    Array.isArray(input.enabledIndicators)
+      ? input.enabledIndicators
+      : DEFAULT_ENABLED_INDICATORS
+  );
+  const evaluatedMap = new Map(
+    (input.consensus?.indicators ?? []).map((item) => [item.id, item])
+  );
+
+  const rows: IndicatorToggleRow[] = [];
+  for (const def of BUILTIN_INDICATOR_DEFS) {
+    const enabled = enabledSet.has(def.id);
+    if (!def.defaultEnabled && !enabled) {
+      continue;
+    }
+    const evaluated = enabled ? evaluatedMap.get(def.id) ?? null : null;
+    rows.push({
+      id: def.id,
+      name: def.name,
+      category: def.category,
+      description: def.description,
+      enabled,
+      isCustom: false,
+      vote: evaluated?.vote ?? null,
+      valueText: evaluated?.valueText ?? null,
+      reason: evaluated?.reason ?? null
+    });
+  }
+
+  for (const custom of input.customIndicators ?? []) {
+    const evaluated = custom.enabled ? evaluatedMap.get(custom.id) ?? null : null;
+    rows.push({
+      id: custom.id,
+      name: custom.name,
+      category: "Custom",
+      description: `Custom ${custom.type.toUpperCase()} (${custom.period})`,
+      enabled: custom.enabled,
+      isCustom: true,
+      vote: evaluated?.vote ?? null,
+      valueText: evaluated?.valueText ?? null,
+      reason: evaluated?.reason ?? null
+    });
+  }
+
+  return rows;
+}

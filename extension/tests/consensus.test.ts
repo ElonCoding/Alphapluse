@@ -2,6 +2,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
   BUILTIN_INDICATOR_DEFS,
+  buildIndicatorToggleList,
   evaluateIndicatorConsensus,
   isSilverSymbol
 } from "../src/engine/consensus.ts";
@@ -321,5 +322,41 @@ describe("indicator consensus engine", () => {
     assert.equal(isSilverSymbol("XAGUSD"), true);
     assert.equal(isSilverSymbol("SI=F"), true);
     assert.equal(isSilverSymbol("AAPL"), false);
+  });
+
+  it("builds toggle list for all 15 default indicators and reweights consensus when toggled off", () => {
+    const up = makeTrendCandles(60, 1);
+    const subset = DEFAULT_ENABLED_INDICATORS.slice(0, 10);
+    const cons = evaluateIndicatorConsensus({
+      candles: up,
+      silverCandles: up,
+      symbol: "GC=F",
+      enabledIndicators: subset
+    });
+    assert.ok(cons !== null);
+    assert.equal(cons.totalCount, 10);
+    assert.equal(cons.buyRatio, cons.buyCount / 10);
+    assert.equal(cons.sellRatio, cons.sellCount / 10);
+
+    const rows = buildIndicatorToggleList({
+      enabledIndicators: subset,
+      customIndicators: [
+        { id: "c1", name: "My ROC", type: "roc", period: 10, enabled: false }
+      ],
+      consensus: cons
+    });
+    // All 15 default indicators + 1 custom indicator remain toggleable
+    assert.equal(rows.length, 16);
+    assert.equal(rows.filter((r) => !r.isCustom && r.enabled).length, 10);
+    assert.equal(rows.filter((r) => !r.isCustom && !r.enabled).length, 5);
+    const disabledRow = rows.find((r) => r.id === DEFAULT_ENABLED_INDICATORS[14]);
+    assert.ok(disabledRow);
+    assert.equal(disabledRow.enabled, false);
+    assert.equal(disabledRow.vote, null);
+    assert.equal(disabledRow.valueText, null);
+    const customRow = rows.find((r) => r.id === "c1");
+    assert.ok(customRow);
+    assert.equal(customRow.isCustom, true);
+    assert.equal(customRow.enabled, false);
   });
 });

@@ -218,8 +218,8 @@ export function formatPercent(val: number, signed = true, decimals = 2): string 
 }
 
 export function formatSignalTitle(signal: DirectionSignal, abstained: boolean): string {
-  if (abstained || signal === "NEUTRAL") return "◆ WAIT / NEUTRAL";
-  return signal === "UP" ? "▲ BULLISH" : "▼ BEARISH";
+  if (abstained || signal === "NEUTRAL") return "◆ STAY NEUTRAL";
+  return signal === "UP" ? "▲ BUY" : "▼ SELL";
 }
 
 export function buildPlainSummary(forecast: ForecastResult): string {
@@ -268,8 +268,8 @@ export function formatConsensusSummary(consensus: IndicatorConsensus): string {
       ? "BUY"
       : consensus.consensusSignal === "DOWN"
       ? "SELL"
-      : "NEUTRAL";
-  return `${consensus.buyCount} BUY · ${consensus.sellCount} SELL · ${consensus.neutralCount} NEUTRAL (${consensus.totalCount} active → ${verdict})`;
+      : "STAY NEUTRAL";
+  return `${consensus.buyCount} BUY · ${consensus.sellCount} SELL (${consensus.totalCount} active → ${verdict})`;
 }
 
 export function formatSilverBadge(consensus: IndicatorConsensus): string | null {
@@ -281,12 +281,13 @@ export function formatSilverBadge(consensus: IndicatorConsensus): string | null 
       : sc.alignment === "inverse"
       ? "Inverse to Silver"
       : "Uncorrelated";
-  return `Silver (${sc.correlation >= 0 ? "+" : ""}${sc.correlation.toFixed(2)}): ${dir} → ${sc.vote}`;
+  const voteSuffix = sc.vote === "BUY" || sc.vote === "SELL" ? ` → ${sc.vote}` : "";
+  return `Silver (${sc.correlation >= 0 ? "+" : ""}${sc.correlation.toFixed(2)}): ${dir}${voteSuffix}`;
 }
 
 export function formatDriverDisplay(c: FeatureContribution): DriverDisplay {
   let valueText = "";
-  let impactLabel = c.impact === "bullish" ? "BULLISH" : c.impact === "bearish" ? "BEARISH" : "NEUTRAL";
+  let impactLabel = c.impact === "bullish" ? "BULLISH" : c.impact === "bearish" ? "BEARISH" : "STAY NEUTRAL";
 
   if (c.feature === "rsi14") {
     valueText = c.value.toFixed(1);
