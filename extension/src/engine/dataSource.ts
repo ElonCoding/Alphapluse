@@ -181,7 +181,8 @@ export function mapSymbolToYahoo(rawSymbol: string, exchange?: string): string |
     return `${futuresMatch[1]}=F`;
   }
 
-  const withoutPerpSuffix = trimmed.replace(/\.(P|PERP)$/i, "");
+  const withoutOtc = trimmed.replace(/\s*\(?\bOTC\)?$/i, "").trim();
+  const withoutPerpSuffix = withoutOtc.replace(/(?:\.(?:P|PERP)|[-_]?(?:SWAP|PERP))$/i, "");
   const cleanedAlphaNum = withoutPerpSuffix.replace(/[^A-Z0-9._-]/g, "");
   if (!cleanedAlphaNum) return null;
 
@@ -382,7 +383,8 @@ export function mapSymbolToBinance(rawSymbol: string, exchange?: string): string
   const withoutPrefix = rawSymbol.includes(":")
     ? rawSymbol.split(":").pop() ?? rawSymbol
     : rawSymbol;
-  const withoutPerpSuffix = withoutPrefix.replace(/\.(P|PERP)$/i, "");
+  const withoutOtc = withoutPrefix.replace(/\s*\(?\bOTC\)?$/i, "").trim();
+  const withoutPerpSuffix = withoutOtc.replace(/(?:\.(?:P|PERP)|[-_]?(?:SWAP|PERP))$/i, "");
   const cleaned = withoutPerpSuffix.replace(/[^A-Za-z0-9]/g, "").toUpperCase();
 
   if (!cleaned || cleaned.length < 4) return null;
@@ -713,6 +715,6 @@ export async function fetchPublicCandles(params: {
     dataSource: "dom_fallback",
     dataQuality: finalizedCount >= 30 ? "degraded" : "insufficient",
     freshnessMs: 0,
-    note: "Observing live TradingView DOM prices (no free public kline feed for this symbol)."
+    note: "Observing live chart DOM prices (no free public kline feed for this symbol)."
   };
 }
