@@ -1,3 +1,4 @@
+import { buildIndicatorToggleList } from "../engine/consensus.ts";
 import {
   buildPlainSummary,
   computeSparklineGeometry,
@@ -15,8 +16,10 @@ import {
   getIndicatorTooltip
 } from "../engine/presentation.ts";
 import {
+  DEFAULT_ENABLED_INDICATORS,
   DEFAULT_SETTINGS,
   type ChartContext,
+  type CustomIndicatorConfig,
   type DirectionSignal,
   type ExtensionSettings,
   type ForecastResult
@@ -51,6 +54,8 @@ const openOptionsBtn = document.getElementById("open-options")!;
 let currentContext: ChartContext | null = null;
 let currentForecast: ForecastResult | null = null;
 let showTech = false;
+let currentEnabledIndicators: string[] = [...DEFAULT_ENABLED_INDICATORS];
+let currentCustomIndicators: CustomIndicatorConfig[] = [];
 
 function el<K extends keyof HTMLElementTagNameMap>(
   tag: K,
@@ -168,7 +173,7 @@ function renderState(context: ChartContext | null, forecast: ForecastResult | nu
 
   const convictionText = formatConvictionLabel(forecast.confidence, forecast.abstained);
   confidenceTextEl.textContent = forecast.abstained
-    ? "WAIT"
+    ? convictionText
     : `${(forecast.confidence * 100).toFixed(0)}% conf · ${convictionText}`;
   const regimeInfo = formatRegimeLabel(forecast.regime);
   regimePillEl.textContent = regimeInfo.title;
@@ -212,13 +217,17 @@ function renderState(context: ChartContext | null, forecast: ForecastResult | nu
 
   // Indicator Consensus & Silver Correlation
   consensusBoxEl.replaceChildren();
-  if (forecast.indicatorConsensus && forecast.indicatorConsensus.totalCount > 0) {
+  if (forecast.indicatorConsensus) {
     const ic = forecast.indicatorConsensus;
     consensusBoxEl.classList.remove("hidden");
-    const row = el("div", "consensus-row");
+    const row = el("div", "consensus-row consensus-clickable");
+    row.title = "Click to toggle individual indicators";
+    row.addEventListener("click", () => {
+      void setTechExpanded(!showTech);
+    });
     row.append(
       el("span", "consensus-title", `Indicators (${ic.totalCount})`),
-      el("span", "consensus-counts", `${ic.buyCount} BUY · ${ic.sellCount} SELL · ${ic.neutralCount} NEUT`)
+      el("span", "consensus-counts", `${ic.buyCount} BUY · ${ic.sellCount} SELL`)
     );
     consensusBoxEl.appendChild(row);
     const silverText = formatSilverBadge(ic);
@@ -256,7 +265,7 @@ function renderState(context: ChartContext | null, forecast: ForecastResult | nu
 
   // Technical metrics
   techBoxEl.replaceChildren();
-  if (showTech && (forecast.features || forecast.modelBreakdown || forecast.priceContext)) {
+  if (showTech) {
     techBoxEl.classList.remove("hidden");
 
     if (forecast.modelBreakdown) {
@@ -335,21 +344,55 @@ function renderState(context: ChartContext | null, forecast: ForecastResult | nu
       techBoxEl.appendChild(grid);
     }
 
-    if (forecast.indicatorConsensus && forecast.indicatorConsensus.indicators.length > 0) {
-      const ic = forecast.indicatorConsensus;
-      techBoxEl.appendChild(el("div", "votes-hdr", `Indicator Votes (${formatConsensusSummary(ic)})`));
+    const toggleRows = buildIndicatorToggleList({
+      enabledIndicators: currentEnabledIndicators,
+      customIndicators: currentCustomIndicators,
+      consensus: forecast.indicatorConsensus ?? null
+    });
+    if (toggleRows.length > 0) {
+      const ic = forecast.indicatorConsensus ?? null;
+      const hdrText = ic ? `Indicator Votes (${formatConsensusSummary(ic)})` : "Indicators";
+      techBoxEl.appendChild(el("div", "votes-hdr", hdrText));
       const votesList = el("div", "votes-list");
-      for (const ind of ic.indicators) {
-        const row = el("div", "driver-row");
-        row.title = `${ind.category}: ${ind.reason}`;
+      for (const ind of toggleRows) {
+        const row = el("div", ind.enabled ? "driver-row ind-toggle-row" : "driver-row ind-toggle-row ind-disabled");
+        row.title = ind.reason ? `${ind.category}: ${ind.reason}` : ind.description;
+
+        const left = el("label", "ind-toggle-label");
+        const cb = document.createElement("input");
+        cb.type = "checkbox";
+        cb.className = "ind-checkbox";
+        cb.checked = ind.enabled;
+        cb.addEventListener("change", () => {
+          void toggleIndicatorFromPopup(ind.id, cb.checked, ind.isCustom);
+        });
+        left.append(cb, el("span", "driver-name", ind.name));
+
         const right = el("div", "driver-right");
-        const pillCls =
-          ind.vote === "BUY" ? "pill-bull" : ind.vote === "SELL" ? "pill-bear" : "pill-neut";
-        right.append(
-          el("span", "driver-val", ind.valueText),
-          el("span", `driver-pill ${pillCls}`, ind.vote)
-        );
-        row.append(el("span", "driver-name", ind.name), right);
+        if (!ind.enabled) {
+          right.append(el("span", "driver-val", "OFF"));
+        } else {
+          if (ind.valueText) {
+            right.append(el("span", "driver-val", ind.valueText));
+          }
+          if (ind.vote === "BUY") {
+            right.append(el("span", "driver-pill pill-bull", "BUY"));
+          } else if (ind.vote === "SELL") {
+            right.append(el("span", "driver-pill pill-bear", "SELL"));
+          }
+        }
+
+        if (ind.isCustom) {
+          const rmBtn = el("button", "ind-remove-btn", "×");
+          rmBtn.type = "button";
+          rmBtn.title = "Remove custom indicator";
+          rmBtn.addEventListener("click", () => {
+            void removeCustomIndicatorFromPopup(ind.id);
+          });
+          right.appendChild(rmBtn);
+        }
+
+        row.append(left, right);
         votesList.appendChild(row);
       }
       techBoxEl.appendChild(votesList);
@@ -361,12 +404,71 @@ function renderState(context: ChartContext | null, forecast: ForecastResult | nu
   sourceTextEl.textContent = `${formatDataSourceLabel(forecast.dataSource)} · ${qInfo.label} · ${forecast.candleCount} bars (${formatFreshness(forecast.freshnessMs)}) · v${forecast.modelVersion}`;
 }
 
+async function refreshPopupFromActiveTab(): Promise<void> {
+  try {
+    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    if (tab?.id && tab.url?.includes("tradingview.com")) {
+      const res = (await chrome.tabs.sendMessage(tab.id, { type: "REFRESH_CHART" })) as {
+        context?: ChartContext | null;
+        forecast?: ForecastResult | null;
+      };
+      if (res) {
+        renderState(res.context ?? null, res.forecast ?? null);
+      }
+    }
+  } catch {
+    // Ignore if no active TradingView tab
+  }
+}
+
+async function toggleIndicatorFromPopup(
+  id: string,
+  enabled: boolean,
+  isCustom: boolean
+): Promise<void> {
+  const stored = await chrome.storage.local.get(["settings"]);
+  const settings: ExtensionSettings = { ...DEFAULT_SETTINGS, ...(stored.settings ?? {}) };
+  if (isCustom) {
+    settings.customIndicators = (settings.customIndicators ?? []).map((c) =>
+      c.id === id ? { ...c, enabled } : c
+    );
+  } else {
+    const current = new Set(
+      Array.isArray(settings.enabledIndicators)
+        ? settings.enabledIndicators
+        : DEFAULT_ENABLED_INDICATORS
+    );
+    if (enabled) current.add(id);
+    else current.delete(id);
+    settings.enabledIndicators = Array.from(current);
+  }
+  currentEnabledIndicators = settings.enabledIndicators ?? [...DEFAULT_ENABLED_INDICATORS];
+  currentCustomIndicators = settings.customIndicators ?? [];
+  await chrome.storage.local.set({ settings });
+  renderState(currentContext, currentForecast);
+  await refreshPopupFromActiveTab();
+}
+
+async function removeCustomIndicatorFromPopup(id: string): Promise<void> {
+  const stored = await chrome.storage.local.get(["settings"]);
+  const settings: ExtensionSettings = { ...DEFAULT_SETTINGS, ...(stored.settings ?? {}) };
+  settings.customIndicators = (settings.customIndicators ?? []).filter((c) => c.id !== id);
+  currentCustomIndicators = settings.customIndicators;
+  await chrome.storage.local.set({ settings });
+  renderState(currentContext, currentForecast);
+  await refreshPopupFromActiveTab();
+}
+
 async function init(): Promise<void> {
   const stored = await chrome.storage.local.get(["settings", "lastForecast", "lastContext"]);
   const settings: ExtensionSettings = { ...DEFAULT_SETTINGS, ...(stored.settings ?? {}) };
   toggleOverlayEl.checked = settings.overlayEnabled;
   showTech = Boolean(settings.showTechnicalDetails);
   toggleTechBtn.classList.toggle("active", showTech);
+  currentEnabledIndicators = Array.isArray(settings.enabledIndicators)
+    ? settings.enabledIndicators
+    : [...DEFAULT_ENABLED_INDICATORS];
+  currentCustomIndicators = settings.customIndicators ?? [];
 
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   if (tab?.id && tab.url?.includes("tradingview.com")) {
@@ -410,14 +512,18 @@ refreshBtn.addEventListener("click", async () => {
   }
 });
 
-toggleTechBtn.addEventListener("click", async () => {
-  showTech = !showTech;
+async function setTechExpanded(next: boolean): Promise<void> {
+  showTech = next;
   toggleTechBtn.classList.toggle("active", showTech);
   const stored = await chrome.storage.local.get(["settings"]);
   const settings: ExtensionSettings = { ...DEFAULT_SETTINGS, ...(stored.settings ?? {}) };
   settings.showTechnicalDetails = showTech;
   await chrome.storage.local.set({ settings });
   renderState(currentContext, currentForecast);
+}
+
+toggleTechBtn.addEventListener("click", async () => {
+  await setTechExpanded(!showTech);
 });
 
 toggleOverlayEl.addEventListener("change", async () => {
