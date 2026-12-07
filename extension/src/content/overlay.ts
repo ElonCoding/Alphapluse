@@ -133,6 +133,8 @@ export function createOverlay(options: {
   onSaveTradingProfile?: (profile: TradingProfileState) => void;
   onRecordNow?: () => void;
   onClearRecordings?: () => void;
+  onManualSymbol?: (symbol: string) => void;
+  onClearManualSymbol?: () => void;
 }): OverlayController {
   const existing = document.getElementById("alphapulse-hud");
   if (existing) existing.remove();
@@ -140,6 +142,7 @@ export function createOverlay(options: {
   let techMode = false;
   let activeTab: HudTab = "pulse";
   let setupOpen = false;
+  let manualPickerOpen = false;
   let profileState: TradingProfileState = {
     tradingStyle: "intraday",
     preferredTimeframe: "15m",
@@ -360,7 +363,7 @@ export function createOverlay(options: {
       "Sync Chart"
     );
     syncBtn.type = "button";
-    syncBtn.title = "Automatically follow your active TradingView chart timeframe";
+    syncBtn.title = "Automatically follow your active chart timeframe";
     syncBtn.addEventListener("click", (e) => {
       e.stopPropagation();
       draftTfMode = "chart_sync";
@@ -566,10 +569,71 @@ export function createOverlay(options: {
       return;
     }
 
-    if (!context) {
-      body.appendChild(
-        el("div", "ap-empty-state", "Open any TradingView chart to auto-detect symbol and live direction.")
+    if (!context || manualPickerOpen) {
+      const manualBox = el("div", "ap-manual-box");
+      manualBox.appendChild(
+        el(
+          "div",
+          "ap-empty-state",
+          context
+            ? `Current asset: ${context.symbol}. Enter a symbol or pick one below to switch:`
+            : "Auto-detecting chart on this platform. If your broker hides the symbol in canvas, enter or pick an asset below:"
+        )
       );
+      const row = el("div", "ap-manual-row");
+      const input = el("input", "ap-manual-input") as HTMLInputElement;
+      input.type = "text";
+      input.placeholder = "e.g. EUR/USD, BTCUSDT, GOLD";
+      const submit = () => {
+        const val = input.value.trim().toUpperCase();
+        if (val) {
+          manualPickerOpen = false;
+          options.onManualSymbol?.(val);
+        }
+      };
+      input.addEventListener("keydown", (e) => {
+        e.stopPropagation();
+        if (e.key === "Enter") submit();
+      });
+      const goBtn = el("button", "ap-manual-btn", "Analyze");
+      goBtn.type = "button";
+      goBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        submit();
+      });
+      row.append(input, goBtn);
+      manualBox.appendChild(row);
+
+      const chips = el("div", "ap-manual-chips");
+      for (const sym of ["EUR/USD", "GBP/USD", "BTC/USD", "GOLD"]) {
+        const chip = el("button", "ap-chip-btn", sym);
+        chip.type = "button";
+        chip.addEventListener("click", (e) => {
+          e.stopPropagation();
+          manualPickerOpen = false;
+          options.onManualSymbol?.(sym);
+        });
+        chips.appendChild(chip);
+      }
+      if (context) {
+        const autoBtn = el("button", "ap-chip-btn", "Auto-detect");
+        autoBtn.type = "button";
+        autoBtn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          manualPickerOpen = false;
+          options.onClearManualSymbol?.();
+        });
+        const cancelBtn = el("button", "ap-chip-btn", "Cancel");
+        cancelBtn.type = "button";
+        cancelBtn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          manualPickerOpen = false;
+          render(lastContext, lastForecast, lastLoading, lastError);
+        });
+        chips.append(autoBtn, cancelBtn);
+      }
+      manualBox.appendChild(chips);
+      body.appendChild(manualBox);
       return;
     }
 
@@ -577,10 +641,25 @@ export function createOverlay(options: {
     const meta = el("div", "ap-chart-meta");
     const metaLeft = el("div", "ap-meta-left");
     const activeInterval = forecast?.interval ?? (profileState.timeframeMode === "locked" ? profileState.preferredTimeframe : context.interval);
+    const editSymBtn = el("button", "ap-edit-sym-btn", "✎");
+    editSymBtn.type = "button";
+    editSymBtn.title = "Switch or manually enter asset symbol";
+    editSymBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      manualPickerOpen = true;
+      render(lastContext, lastForecast, lastLoading, lastError);
+    });
     metaLeft.append(
       el("span", "ap-symbol-tag", context.symbol),
+      editSymBtn,
       el("span", "ap-interval-pill", activeInterval),
-      el("span", "ap-exchange-tag", context.exchange)
+      el(
+        "span",
+        "ap-exchange-tag",
+        context.platformName && context.platformName !== "Chart"
+          ? `${context.exchange} · ${context.platformName}`
+          : context.exchange
+      )
     );
     const livePrice = context.lastPrice ?? forecast?.liveChartPrice ?? forecast?.priceContext?.currentClose ?? null;
     const priceTag = el("span", "ap-price-tag", formatPrice(livePrice));
