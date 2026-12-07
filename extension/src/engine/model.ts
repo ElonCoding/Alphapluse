@@ -8,11 +8,14 @@ import type {
   FeatureVector,
   ForecastResult,
   ModelWeights,
-  PriceContextSummary
+  PriceContextSummary,
+  TimeframeMode,
+  TradingStyle
 } from "../types/market.ts";
 import { evaluateIndicatorConsensus } from "./consensus.ts";
 import { scaleFeatures } from "./features.ts";
 import { predictKnnEuclidean } from "./knn.ts";
+import { computeHistoricalSummary } from "./tradingProfile.ts";
 import defaultWeights from "./weights.json" with { type: "json" };
 
 export { scaleFeatures };
@@ -33,6 +36,11 @@ export interface PredictInput {
   dataSource: DataSourceKind;
   dataQuality: DataQualityStatus;
   abstainThreshold?: number;
+  minMargin?: number;
+  tradingStyle?: TradingStyle;
+  timeframeMode?: TimeframeMode;
+  horizonLabel?: string;
+  liveChartPrice?: number | null;
   weights?: ModelWeights;
   now?: number;
 }
@@ -111,9 +119,11 @@ export function predictDirection(input: PredictInput): ForecastResult {
   const now = input.now ?? Date.now();
   const weights: ModelWeights = input.weights ?? (defaultWeights as ModelWeights);
   const abstainThreshold = input.abstainThreshold ?? weights.defaultAbstainThreshold;
+  const minMargin = input.minMargin ?? 0.06;
   const forecastId = `ap_${input.symbol}_${input.interval}_${now}`;
 
   const priceContext = computePriceContext(input.candles);
+  const historicalSummary = computeHistoricalSummary(input.candles, input.interval);
 
   if (
     input.features === null ||
@@ -149,6 +159,11 @@ export function predictDirection(input: PredictInput): ForecastResult {
       contributions: [],
       features: input.features,
       priceContext,
+      tradingStyle: input.tradingStyle,
+      timeframeMode: input.timeframeMode,
+      horizonLabel: input.horizonLabel,
+      liveChartPrice: input.liveChartPrice ?? null,
+      historicalSummary,
       generatedAt: now
     };
   }
@@ -223,7 +238,7 @@ export function predictDirection(input: PredictInput): ForecastResult {
       topProb,
       signal === "UP" ? consensus.buyRatio : consensus.sellRatio
     );
-  } else if (topProb < abstainThreshold || margin < 0.06) {
+  } else if (topProb < abstainThreshold || margin < minMargin) {
     abstained = true;
     abstainReason = `Low directional edge (max P=${(topProb * 100).toFixed(1)}%, threshold=${(abstainThreshold * 100).toFixed(0)}%).`;
   } else {
@@ -299,6 +314,11 @@ export function predictDirection(input: PredictInput): ForecastResult {
     },
     priceContext,
     indicatorConsensus: consensus,
+    tradingStyle: input.tradingStyle,
+    timeframeMode: input.timeframeMode,
+    horizonLabel: input.horizonLabel,
+    liveChartPrice: input.liveChartPrice ?? null,
+    historicalSummary,
     generatedAt: now
   };
 }

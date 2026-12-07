@@ -2,13 +2,16 @@ import { isSilverSymbol } from "../engine/consensus.ts";
 import { DomPriceBuffer, fetchPublicCandles } from "../engine/dataSource.ts";
 import { extractFeatures } from "../engine/features.ts";
 import { predictDirection } from "../engine/model.ts";
+import { appendReadingRecord, createReadingRecord } from "../engine/recorder.ts";
+import { resolveEffectiveInterval, resolveTradingCalibration } from "../engine/tradingProfile.ts";
 import {
   DEFAULT_ENABLED_INDICATORS,
   DEFAULT_SETTINGS,
   type Candle,
   type ChartContext,
   type ExtensionSettings,
-  type ForecastResult
+  type ForecastResult,
+  type RecordedReading
 } from "../types/market.ts";
 
 const domBuffer = new DomPriceBuffer();
@@ -57,12 +60,35 @@ function updateBadge(forecast: ForecastResult, tabId?: number): void {
   }
 }
 
+async function getRecordings(): Promise<RecordedReading[]> {
+  try {
+    const res = await chrome.storage.local.get(["signalRecordings"]);
+    return Array.isArray(res.signalRecordings) ? (res.signalRecordings as RecordedReading[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+async function saveRecordings(recordings: RecordedReading[]): Promise<void> {
+  try {
+    await chrome.storage.local.set({ signalRecordings: recordings });
+  } catch {
+    // Ignore storage write errors
+  }
+}
+
 async function handleAnalyzeChart(ctx: ChartContext, tabId?: number): Promise<ForecastResult> {
   await ensureDomBufferHydrated();
   const settings = await getSettings();
   const enabledIndicators = Array.isArray(settings.enabledIndicators)
     ? settings.enabledIndicators
     : DEFAULT_ENABLED_INDICATORS;
+  const calibration = resolveTradingCalibration(settings);
+  const { interval: effectiveInterval, mode: timeframeMode } = resolveEffectiveInterval(
+    ctx.interval,
+    settings
+  );
+
   const needSilver =
     settings.preferPublicFeed &&
     enabledIndicators.includes("silverCorr") &&
@@ -72,7 +98,7 @@ async function handleAnalyzeChart(ctx: ChartContext, tabId?: number): Promise<Fo
     fetchPublicCandles({
       symbol: ctx.symbol,
       exchange: ctx.exchange,
-      interval: ctx.interval,
+      interval: effectiveInterval,
       lastPrice: ctx.lastPrice,
       preferPublicFeed: settings.preferPublicFeed,
       domBuffer
@@ -81,7 +107,7 @@ async function handleAnalyzeChart(ctx: ChartContext, tabId?: number): Promise<Fo
       ? fetchPublicCandles({
           symbol: "SILVER",
           exchange: "COMEX",
-          interval: ctx.interval,
+          interval: effectiveInterval,
           lastPrice: null,
           preferPublicFeed: true,
           domBuffer: new DomPriceBuffer()
@@ -92,7 +118,7 @@ async function handleAnalyzeChart(ctx: ChartContext, tabId?: number): Promise<Fo
   if (fetched.dataSource === "dom_fallback") {
     if (settings.preferPublicFeed) {
       console.warn(
-        `[AlphaPulse] Public feed unavailable for ${ctx.exchange}:${ctx.symbol} (${ctx.interval}); using dom_fallback (${fetched.candles.length} bars).`
+        `[AlphaPulse] Public feed unavailable for ${ctx.exchange}:${ctx.symbol} (${effectiveInterval}); using dom_fallback (${fetched.candles.length} bars).`
       );
     }
     try {
@@ -108,27 +134,48 @@ async function handleAnalyzeChart(ctx: ChartContext, tabId?: number): Promise<Fo
   const forecast = predictDirection({
     symbol: ctx.symbol,
     exchange: ctx.exchange,
-    interval: ctx.interval,
+    interval: effectiveInterval,
     features,
     candles: fetched.candles,
     silverCandles: silverFetched?.candles ?? null,
     enabledIndicators,
     customIndicators: settings.customIndicators ?? [],
-    consensusMajorityRatio: settings.consensusMajorityRatio ?? 0.5,
+    consensusMajorityRatio: calibration.consensusMajorityRatio,
     candleCount: fetched.candles.length,
     lastCandleTime: lastCandle ? lastCandle.closeTime : null,
     freshnessMs: fetched.freshnessMs,
     dataSource: fetched.dataSource,
     dataQuality: fetched.dataQuality,
-    abstainThreshold: settings.abstainThreshold
+    abstainThreshold: calibration.abstainThreshold,
+    minMargin: calibration.minMargin,
+    tradingStyle: calibration.tradingStyle,
+    timeframeMode,
+    horizonLabel: calibration.horizonLabel,
+    liveChartPrice: ctx.lastPrice
   });
 
-  updateBadge(forecast, tabId);
+  if (settings.tradingProfileConfirmed) {
+    updateBadge(forecast, tabId);
+  }
   try {
     await chrome.storage.local.set({ lastForecast: forecast, lastContext: ctx });
   } catch {
     // Ignore storage write errors
   }
+
+  if (
+    settings.tradingProfileConfirmed &&
+    forecast.dataQuality !== "insufficient" &&
+    forecast.dataQuality !== "stale"
+  ) {
+    const existingRecordings = await getRecordings();
+    const record = createReadingRecord(forecast, calibration.tradingStyle);
+    const { recordings, added } = appendReadingRecord(existingRecordings, record);
+    if (added) {
+      await saveRecordings(recordings);
+    }
+  }
+
   return forecast;
 }
 
@@ -152,6 +199,24 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     void chrome.runtime.openOptionsPage().catch(() => undefined);
     sendResponse({ ok: true });
     return false;
+  }
+  if (message?.type === "GET_RECORDINGS") {
+    void getRecordings().then((recordings) => sendResponse({ recordings }));
+    return true;
+  }
+  if (message?.type === "CLEAR_RECORDINGS") {
+    void saveRecordings([]).then(() => sendResponse({ ok: true }));
+    return true;
+  }
+  if (message?.type === "RECORD_NOW" && message.payload) {
+    const forecast = message.payload as ForecastResult;
+    void getRecordings().then(async (existing) => {
+      const record = createReadingRecord(forecast);
+      const { recordings } = appendReadingRecord(existing, record, { force: true });
+      await saveRecordings(recordings);
+      sendResponse({ recordings });
+    });
+    return true;
   }
   return false;
 });
