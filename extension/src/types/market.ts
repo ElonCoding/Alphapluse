@@ -1,5 +1,62 @@
 export type DirectionSignal = "UP" | "DOWN" | "NEUTRAL";
 
+export type TradingStyle = "scalping" | "intraday" | "swing" | "position" | "custom";
+
+export type TimeframeMode = "chart_sync" | "locked";
+
+export interface TradingProfilePreset {
+  style: TradingStyle;
+  label: string;
+  shortTag: string;
+  description: string;
+  recommendedTimeframes: string[];
+  defaultTimeframe: string;
+  abstainThreshold: number;
+  consensusMajorityRatio: number;
+  minMargin: number;
+  horizonLabel: string;
+  riskNote: string;
+}
+
+export interface HistoricalBarSummary {
+  openTime: number;
+  closeTime: number;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+  volume: number;
+}
+
+export interface HistoricalSummary {
+  barsLoaded: number;
+  interval: string;
+  periodHigh: number;
+  periodLow: number;
+  periodChangePct: number;
+  oldestBarTime: number | null;
+  newestBarTime: number | null;
+  recentBars: HistoricalBarSummary[];
+}
+
+export interface RecordedReading {
+  id: string;
+  recordedAt: number;
+  symbol: string;
+  exchange: string;
+  interval: string;
+  tradingStyle: TradingStyle;
+  price: number | null;
+  signal: DirectionSignal;
+  confidence: number;
+  abstained: boolean;
+  consensusBuy: number;
+  consensusSell: number;
+  consensusTotal: number;
+  regime: string;
+  dataSource: DataSourceKind;
+}
+
 export type DataQualityStatus = "healthy" | "degraded" | "stale" | "insufficient";
 
 export type DataSourceKind = "binance_public" | "yahoo_public" | "dom_fallback" | "synthetic_demo";
@@ -168,6 +225,11 @@ export interface ForecastResult {
   modelBreakdown?: ModelBreakdown;
   priceContext?: PriceContextSummary | null;
   indicatorConsensus?: IndicatorConsensus | null;
+  tradingStyle?: TradingStyle;
+  timeframeMode?: TimeframeMode;
+  horizonLabel?: string;
+  liveChartPrice?: number | null;
+  historicalSummary?: HistoricalSummary | null;
   generatedAt: number;
 }
 
@@ -199,6 +261,10 @@ export interface ExtensionSettings {
   enabledIndicators?: string[];
   customIndicators?: CustomIndicatorConfig[];
   consensusMajorityRatio?: number; // 0.50 .. 0.85
+  tradingStyle?: TradingStyle;
+  preferredTimeframe?: string;
+  timeframeMode?: TimeframeMode;
+  tradingProfileConfirmed?: boolean;
 }
 
 export const DEFAULT_SETTINGS: ExtensionSettings = {
@@ -210,5 +276,9 @@ export const DEFAULT_SETTINGS: ExtensionSettings = {
   showTechnicalDetails: false,
   enabledIndicators: [...DEFAULT_ENABLED_INDICATORS],
   customIndicators: [],
-  consensusMajorityRatio: 0.5
+  consensusMajorityRatio: 0.5,
+  tradingStyle: "intraday",
+  preferredTimeframe: "15m",
+  timeframeMode: "chart_sync",
+  tradingProfileConfirmed: false
 };
