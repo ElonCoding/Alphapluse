@@ -3,7 +3,10 @@ import {
   DEFAULT_SETTINGS,
   type ChartContext,
   type ExtensionSettings,
-  type ForecastResult
+  type ForecastResult,
+  type RecordedReading,
+  type TimeframeMode,
+  type TradingStyle
 } from "../types/market.ts";
 import { detectChartFromDocument } from "./detector.ts";
 import { createOverlay } from "./overlay.ts";
@@ -12,6 +15,7 @@ let settings: ExtensionSettings = { ...DEFAULT_SETTINGS };
 let lastContextKey = "";
 let currentContext: ChartContext | null = null;
 let currentForecast: ForecastResult | null = null;
+let currentRecordings: RecordedReading[] = [];
 let refreshTimer: number | null = null;
 let debounceTimer: number | null = null;
 
@@ -60,18 +64,57 @@ const overlay = createOverlay({
   },
   onOpenOptions: () => {
     void chrome.runtime.sendMessage({ type: "OPEN_OPTIONS" }).catch(() => undefined);
+  },
+  onSaveTradingProfile: async (profile: {
+    tradingStyle: TradingStyle;
+    preferredTimeframe: string;
+    timeframeMode: TimeframeMode;
+    tradingProfileConfirmed: boolean;
+  }) => {
+    settings.tradingStyle = profile.tradingStyle;
+    settings.preferredTimeframe = profile.preferredTimeframe;
+    settings.timeframeMode = profile.timeframeMode;
+    settings.tradingProfileConfirmed = profile.tradingProfileConfirmed;
+    overlay.setTradingProfile(profile);
+    await chrome.storage.local.set({ settings }).catch(() => undefined);
+    await evaluateCurrentChart(true);
+  },
+  onRecordNow: async () => {
+    if (!currentForecast) return;
+    const res = (await chrome.runtime
+      .sendMessage({ type: "RECORD_NOW", payload: currentForecast })
+      .catch(() => null)) as { recordings?: RecordedReading[] } | null;
+    if (Array.isArray(res?.recordings)) {
+      currentRecordings = res.recordings;
+      overlay.setRecordings(currentRecordings);
+    }
+  },
+  onClearRecordings: async () => {
+    await chrome.runtime.sendMessage({ type: "CLEAR_RECORDINGS" }).catch(() => undefined);
+    currentRecordings = [];
+    overlay.setRecordings(currentRecordings);
   }
 });
 
 async function loadSettings(): Promise<void> {
   try {
-    const res = await chrome.storage.local.get(["settings"]);
+    const res = await chrome.storage.local.get(["settings", "signalRecordings"]);
     if (res.settings) {
       settings = { ...DEFAULT_SETTINGS, ...res.settings };
+    }
+    if (Array.isArray(res.signalRecordings)) {
+      currentRecordings = res.signalRecordings as RecordedReading[];
     }
     overlay.setVisible(settings.overlayEnabled);
     overlay.setPosition(settings.overlayPosition);
     overlay.setTechMode(Boolean(settings.showTechnicalDetails));
+    overlay.setTradingProfile({
+      tradingStyle: settings.tradingStyle ?? "intraday",
+      preferredTimeframe: settings.preferredTimeframe ?? "15m",
+      timeframeMode: settings.timeframeMode ?? "chart_sync",
+      tradingProfileConfirmed: Boolean(settings.tradingProfileConfirmed)
+    });
+    overlay.setRecordings(currentRecordings);
     overlay.setIndicatorConfig(
       Array.isArray(settings.enabledIndicators)
         ? settings.enabledIndicators
@@ -91,6 +134,13 @@ async function evaluateCurrentChart(force = false): Promise<void> {
     lastContextKey = "";
     currentForecast = null;
     overlay.render(null, null, false);
+    return;
+  }
+
+  if (!settings.tradingProfileConfirmed) {
+    lastContextKey = `${ctx.exchange}:${ctx.symbol}:${ctx.interval}`;
+    currentForecast = null;
+    overlay.render(ctx, null, false);
     return;
   }
 
@@ -181,6 +231,12 @@ function samePosition(
 }
 
 chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === "local" && changes.signalRecordings && "newValue" in changes.signalRecordings) {
+    currentRecordings = Array.isArray(changes.signalRecordings.newValue)
+      ? (changes.signalRecordings.newValue as RecordedReading[])
+      : [];
+    overlay.setRecordings(currentRecordings);
+  }
   if (area === "local" && changes.settings?.newValue) {
     const prev = settings;
     const next: ExtensionSettings = { ...DEFAULT_SETTINGS, ...changes.settings.newValue };
@@ -197,6 +253,20 @@ chrome.storage.onChanged.addListener((changes, area) => {
     }
     if (prev.refreshIntervalSec !== next.refreshIntervalSec) {
       scheduleRefreshLoop();
+    }
+    if (
+      prev.tradingStyle !== next.tradingStyle ||
+      prev.preferredTimeframe !== next.preferredTimeframe ||
+      prev.timeframeMode !== next.timeframeMode ||
+      Boolean(prev.tradingProfileConfirmed) !== Boolean(next.tradingProfileConfirmed)
+    ) {
+      overlay.setTradingProfile({
+        tradingStyle: next.tradingStyle ?? "intraday",
+        preferredTimeframe: next.preferredTimeframe ?? "15m",
+        timeframeMode: next.timeframeMode ?? "chart_sync",
+        tradingProfileConfirmed: Boolean(next.tradingProfileConfirmed)
+      });
+      void evaluateCurrentChart(true);
     }
     if (
       prev.abstainThreshold !== next.abstainThreshold ||

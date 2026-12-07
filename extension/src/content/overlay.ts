@@ -16,12 +16,28 @@ import {
   getIndicatorTooltip
 } from "../engine/presentation.ts";
 import {
+  getTradingProfile,
+  SUPPORTED_TIMEFRAMES,
+  TRADING_PROFILES,
+  TRADING_STYLE_ORDER
+} from "../engine/tradingProfile.ts";
+import {
   DEFAULT_ENABLED_INDICATORS,
   type ChartContext,
   type CustomIndicatorConfig,
   type DirectionSignal,
-  type ForecastResult
+  type ForecastResult,
+  type RecordedReading,
+  type TimeframeMode,
+  type TradingStyle
 } from "../types/market.ts";
+
+export interface TradingProfileState {
+  tradingStyle: TradingStyle;
+  preferredTimeframe: string;
+  timeframeMode: TimeframeMode;
+  tradingProfileConfirmed: boolean;
+}
 
 export interface OverlayController {
   render(
@@ -33,12 +49,16 @@ export interface OverlayController {
   setVisible(visible: boolean): void;
   setPosition(pos: { x: number; y: number } | null): void;
   setTechMode(enabled: boolean): void;
+  setTradingProfile(profile: TradingProfileState): void;
+  setRecordings(recordings: readonly RecordedReading[]): void;
   setIndicatorConfig(
     enabledIndicators: readonly string[],
     customIndicators: readonly CustomIndicatorConfig[]
   ): void;
   destroy(): void;
 }
+
+type HudTab = "pulse" | "history" | "indicators";
 
 interface SignalHistoryEntry {
   signal: DirectionSignal;
@@ -110,11 +130,27 @@ export function createOverlay(options: {
   onToggleIndicator?: (id: string, enabled: boolean, isCustom: boolean) => void;
   onRemoveCustomIndicator?: (id: string) => void;
   onOpenOptions?: () => void;
+  onSaveTradingProfile?: (profile: TradingProfileState) => void;
+  onRecordNow?: () => void;
+  onClearRecordings?: () => void;
 }): OverlayController {
   const existing = document.getElementById("alphapulse-hud");
   if (existing) existing.remove();
 
   let techMode = false;
+  let activeTab: HudTab = "pulse";
+  let setupOpen = false;
+  let profileState: TradingProfileState = {
+    tradingStyle: "intraday",
+    preferredTimeframe: "15m",
+    timeframeMode: "chart_sync",
+    tradingProfileConfirmed: false
+  };
+  let draftStyle: TradingStyle = profileState.tradingStyle;
+  let draftTf: string = profileState.preferredTimeframe;
+  let draftTfMode: TimeframeMode = profileState.timeframeMode;
+  let recordings: RecordedReading[] = [];
+
   let enabledIndicators: string[] = [...DEFAULT_ENABLED_INDICATORS];
   let customIndicators: CustomIndicatorConfig[] = [];
   let lastContext: ChartContext | null = null;
@@ -131,8 +167,18 @@ export function createOverlay(options: {
   const brand = el("div", "ap-brand");
   const dot = el("span", "ap-dot ap-dot-idle");
   const title = el("span", undefined, "AlphaPulse");
-  const aiTag = el("span", "ap-ai-pill", "AI");
-  brand.append(dot, title, aiTag);
+  const profileBtn = el("button", "ap-profile-pill", "SETUP");
+  profileBtn.type = "button";
+  profileBtn.title = "Configure trading style & timeframe";
+  profileBtn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    draftStyle = profileState.tradingStyle;
+    draftTf = profileState.preferredTimeframe;
+    draftTfMode = profileState.timeframeMode;
+    setupOpen = !setupOpen;
+    render(lastContext, lastForecast, lastLoading, lastError);
+  });
+  brand.append(dot, title, profileBtn);
 
   const actions = el("div", "ap-header-actions");
 
@@ -142,6 +188,8 @@ export function createOverlay(options: {
   techBtn.addEventListener("click", (e) => {
     e.stopPropagation();
     techMode = !techMode;
+    if (techMode) activeTab = "indicators";
+    else if (activeTab === "indicators") activeTab = "pulse";
     techBtn.classList.toggle("ap-tech-active", techMode);
     options.onToggleTech?.(techMode);
     render(lastContext, lastForecast, lastLoading, lastError);
@@ -252,6 +300,251 @@ export function createOverlay(options: {
     }
   }
 
+  function updateProfilePill(): void {
+    if (!profileState.tradingProfileConfirmed) {
+      profileBtn.textContent = "SETUP ▾";
+      profileBtn.classList.add("ap-profile-unconfirmed");
+      return;
+    }
+    profileBtn.classList.remove("ap-profile-unconfirmed");
+    const preset = getTradingProfile(profileState.tradingStyle);
+    const tfLabel =
+      profileState.timeframeMode === "locked"
+        ? profileState.preferredTimeframe
+        : "SYNC";
+    profileBtn.textContent = `${preset.shortTag} · ${tfLabel} ▾`;
+  }
+
+  function renderSetupGate(): void {
+    const wrap = el("div", "ap-setup-card");
+    wrap.append(
+      el("div", "ap-setup-title", "Configure Your Trading Pulse"),
+      el(
+        "div",
+        "ap-setup-sub",
+        "Select your trading type & timeframe so readings, recordings, and historical data match your strategy."
+      )
+    );
+
+    const styleLbl = el("div", "ap-setup-lbl", "1. Trading Type");
+    const styleGrid = el("div", "ap-style-grid");
+    for (const styleKey of TRADING_STYLE_ORDER) {
+      const preset = TRADING_PROFILES[styleKey];
+      const btn = el(
+        "button",
+        draftStyle === styleKey ? "ap-style-btn ap-style-active" : "ap-style-btn"
+      );
+      btn.type = "button";
+      btn.append(
+        el("span", "ap-style-name", preset.label),
+        el("span", "ap-style-range", preset.recommendedTimeframes.slice(0, 3).join(" / "))
+      );
+      btn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        draftStyle = styleKey;
+        if (!preset.recommendedTimeframes.includes(draftTf)) {
+          draftTf = preset.defaultTimeframe;
+        }
+        render(lastContext, lastForecast, lastLoading, lastError);
+      });
+      styleGrid.appendChild(btn);
+    }
+
+    const activePreset = TRADING_PROFILES[draftStyle];
+    const tfLbl = el("div", "ap-setup-lbl", "2. Timeframe");
+    const tfGrid = el("div", "ap-tf-grid");
+
+    const syncBtn = el(
+      "button",
+      draftTfMode === "chart_sync" ? "ap-tf-btn ap-tf-active" : "ap-tf-btn",
+      "Sync Chart"
+    );
+    syncBtn.type = "button";
+    syncBtn.title = "Automatically follow your active TradingView chart timeframe";
+    syncBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      draftTfMode = "chart_sync";
+      render(lastContext, lastForecast, lastLoading, lastError);
+    });
+    tfGrid.appendChild(syncBtn);
+
+    for (const tf of SUPPORTED_TIMEFRAMES) {
+      const isRec = activePreset.recommendedTimeframes.includes(tf);
+      const isSelected = draftTfMode === "locked" && draftTf === tf;
+      const cls = isSelected
+        ? "ap-tf-btn ap-tf-active"
+        : isRec
+        ? "ap-tf-btn ap-tf-rec"
+        : "ap-tf-btn";
+      const btn = el("button", cls, tf);
+      btn.type = "button";
+      btn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        draftTfMode = "locked";
+        draftTf = tf;
+        render(lastContext, lastForecast, lastLoading, lastError);
+      });
+      tfGrid.appendChild(btn);
+    }
+
+    const hint = el(
+      "div",
+      "ap-setup-hint",
+      `${activePreset.label}: ${activePreset.description} (${activePreset.riskNote}).`
+    );
+
+    const actionsRow = el("div", "ap-setup-actions");
+    const saveBtn = el("button", "ap-setup-cta", "Activate AlphaPulse →");
+    saveBtn.type = "button";
+    saveBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      setupOpen = false;
+      profileState = {
+        tradingStyle: draftStyle,
+        preferredTimeframe: draftTf,
+        timeframeMode: draftTfMode,
+        tradingProfileConfirmed: true
+      };
+      updateProfilePill();
+      options.onSaveTradingProfile?.(profileState);
+      render(lastContext, lastForecast, lastLoading, lastError);
+    });
+    actionsRow.appendChild(saveBtn);
+
+    if (profileState.tradingProfileConfirmed) {
+      const cancelBtn = el("button", "ap-setup-cancel", "Cancel");
+      cancelBtn.type = "button";
+      cancelBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        setupOpen = false;
+        render(lastContext, lastForecast, lastLoading, lastError);
+      });
+      actionsRow.appendChild(cancelBtn);
+    }
+
+    wrap.append(styleLbl, styleGrid, tfLbl, tfGrid, hint, actionsRow);
+    body.appendChild(wrap);
+  }
+
+  function renderHistoryTab(forecast: ForecastResult): void {
+    const histBox = el("div", "ap-hist-tab");
+
+    // 1. Pulse Historical Data Summary
+    const hs = forecast.historicalSummary;
+    const dataCard = el("div", "ap-tech-card");
+    const dataHdr = el("div", "ap-hist-hdr");
+    dataHdr.append(
+      el("span", "ap-section-title", `Pulse Historical Data (${forecast.interval})`),
+      el("span", "ap-tech-v", `${forecast.candleCount} bars`)
+    );
+    dataCard.appendChild(dataHdr);
+
+    if (hs) {
+      const statsGrid = el("div", "ap-ind-grid");
+      const chgCls = hs.periodChangePct >= 0 ? "ap-ind-v ap-lbl-up" : "ap-ind-v ap-lbl-down";
+      const stats: Array<[string, string, string]> = [
+        ["Period High", formatPrice(hs.periodHigh), "ap-ind-v"],
+        ["Period Low", formatPrice(hs.periodLow), "ap-ind-v"],
+        ["Period Return", formatPercent(hs.periodChangePct, true, 2), chgCls],
+        ["Feed Source", formatDataSourceLabel(forecast.dataSource), "ap-ind-v"]
+      ];
+      for (const [k, v, cls] of stats) {
+        const cell = el("div", "ap-ind-cell");
+        cell.append(el("span", "ap-ind-k", k), el("span", cls, v));
+        statsGrid.appendChild(cell);
+      }
+      dataCard.appendChild(statsGrid);
+
+      if (hs.recentBars.length > 0) {
+        const barList = el("div", "ap-bar-list");
+        for (const b of hs.recentBars.slice(0, 6)) {
+          const row = el("div", "ap-bar-row");
+          const t = new Date(b.closeTime).toLocaleTimeString([], {
+            hour: "2-digit",
+            minute: "2-digit"
+          });
+          const barChg = b.open > 0 ? (b.close - b.open) / b.open : 0;
+          const chgEl = el(
+            "span",
+            barChg >= 0 ? "ap-bar-chg ap-lbl-up" : "ap-bar-chg ap-lbl-down",
+            formatPercent(barChg, true, 2)
+          );
+          row.append(
+            el("span", "ap-bar-time", t),
+            el("span", "ap-bar-close", formatPrice(b.close)),
+            chgEl
+          );
+          barList.appendChild(row);
+        }
+        dataCard.appendChild(barList);
+      }
+    } else {
+      dataCard.appendChild(el("div", "ap-muted-xs", "Waiting for historical bars..."));
+    }
+    histBox.appendChild(dataCard);
+
+    // 2. Recorded Readings Log
+    const recCard = el("div", "ap-tech-card");
+    const recHdr = el("div", "ap-hist-hdr");
+    recHdr.append(el("span", "ap-section-title", `Recorded Signals (${recordings.length})`));
+    const recBtns = el("div", "ap-rec-btns");
+    const recNowBtn = el("button", "ap-mini-btn", "+ Record");
+    recNowBtn.type = "button";
+    recNowBtn.title = "Record current reading now";
+    recNowBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      options.onRecordNow?.();
+    });
+    const clearBtn = el("button", "ap-mini-btn ap-mini-danger", "Clear");
+    clearBtn.type = "button";
+    clearBtn.title = "Clear recorded readings";
+    clearBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      options.onClearRecordings?.();
+    });
+    recBtns.append(recNowBtn, clearBtn);
+    recHdr.appendChild(recBtns);
+    recCard.appendChild(recHdr);
+
+    if (recordings.length === 0) {
+      recCard.appendChild(
+        el("div", "ap-muted-xs", "No readings recorded yet. Signals auto-record as you trade.")
+      );
+    } else {
+      const recList = el("div", "ap-rec-list");
+      for (const r of recordings.slice(0, 12)) {
+        const row = el("div", "ap-rec-row");
+        const timeStr = new Date(r.recordedAt).toLocaleTimeString([], {
+          hour: "2-digit",
+          minute: "2-digit"
+        });
+        const badgeCls =
+          r.abstained || r.signal === "NEUTRAL"
+            ? "ap-driver-pill ap-pill-neut"
+            : r.signal === "UP"
+            ? "ap-driver-pill ap-pill-bull"
+            : "ap-driver-pill ap-pill-bear";
+        const badgeTxt =
+          r.abstained || r.signal === "NEUTRAL"
+            ? "WAIT"
+            : r.signal === "UP"
+            ? "BUY"
+            : "SELL";
+        const preset = getTradingProfile(r.tradingStyle);
+        row.append(
+          el("span", "ap-rec-meta", `${timeStr} · ${r.symbol} ${r.interval} (${preset.shortTag})`),
+          el("span", "ap-rec-price", formatPrice(r.price)),
+          el("span", badgeCls, badgeTxt)
+        );
+        recList.appendChild(row);
+      }
+      recCard.appendChild(recList);
+    }
+    histBox.appendChild(recCard);
+
+    body.appendChild(histBox);
+  }
+
   function render(
     context: ChartContext | null,
     forecast: ForecastResult | null,
@@ -263,9 +556,15 @@ export function createOverlay(options: {
     lastLoading = loading;
     lastError = errorMsg;
 
+    updateProfilePill();
     updateStatusDot(forecast, loading, errorMsg);
     refreshBtn.classList.toggle("ap-spinning", loading);
     body.replaceChildren();
+
+    if (!profileState.tradingProfileConfirmed || setupOpen) {
+      renderSetupGate();
+      return;
+    }
 
     if (!context) {
       body.appendChild(
@@ -277,18 +576,19 @@ export function createOverlay(options: {
     // Symbol & live price header row
     const meta = el("div", "ap-chart-meta");
     const metaLeft = el("div", "ap-meta-left");
+    const activeInterval = forecast?.interval ?? (profileState.timeframeMode === "locked" ? profileState.preferredTimeframe : context.interval);
     metaLeft.append(
       el("span", "ap-symbol-tag", context.symbol),
-      el("span", "ap-interval-pill", context.interval),
+      el("span", "ap-interval-pill", activeInterval),
       el("span", "ap-exchange-tag", context.exchange)
     );
-    const livePrice = context.lastPrice ?? forecast?.priceContext?.currentClose ?? null;
+    const livePrice = context.lastPrice ?? forecast?.liveChartPrice ?? forecast?.priceContext?.currentClose ?? null;
     const priceTag = el("span", "ap-price-tag", formatPrice(livePrice));
     meta.append(metaLeft, priceTag);
     body.appendChild(meta);
 
     if (loading && !forecast) {
-      body.appendChild(el("div", "ap-empty-state", "Analyzing finalized candles..."));
+      body.appendChild(el("div", "ap-empty-state", `Analyzing ${activeInterval} historical & chart data...`));
       return;
     }
 
@@ -300,6 +600,49 @@ export function createOverlay(options: {
     }
 
     recordHistory(forecast);
+
+    // 3-Tab Switcher (Pulse | History | Indicators)
+    const tabBar = el("div", "ap-tab-bar");
+    const tabs: Array<{ id: HudTab; label: string }> = [
+      { id: "pulse", label: "Pulse" },
+      { id: "history", label: `History (${recordings.length})` },
+      { id: "indicators", label: "Indicators" }
+    ];
+    for (const t of tabs) {
+      const btn = el(
+        "button",
+        activeTab === t.id ? "ap-tab-btn ap-tab-active" : "ap-tab-btn",
+        t.label
+      );
+      btn.type = "button";
+      btn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        activeTab = t.id;
+        techMode = t.id === "indicators";
+        techBtn.classList.toggle("ap-tech-active", techMode);
+        render(lastContext, lastForecast, lastLoading, lastError);
+      });
+      tabBar.appendChild(btn);
+    }
+    body.appendChild(tabBar);
+
+    if (activeTab === "history") {
+      renderHistoryTab(forecast);
+      const qInfo = formatQualityLabel(forecast.dataQuality);
+      const footer = el("div", "ap-footer");
+      footer.append(
+        el(
+          "span",
+          undefined,
+          `${formatDataSourceLabel(forecast.dataSource)} · ${qInfo.label} · ${forecast.candleCount} bars (${formatFreshness(forecast.freshnessMs)})`
+        ),
+        el("span", undefined, `v${forecast.modelVersion}`)
+      );
+      body.appendChild(footer);
+      return;
+    }
+
+    if (activeTab === "pulse") {
 
     // Hero Signal Card
     const cardTone =
@@ -334,7 +677,8 @@ export function createOverlay(options: {
 
     cardTop.append(el("div", sigClass, sigText), confWrap);
 
-    const summary = el("div", "ap-summary-text", buildPlainSummary(forecast));
+    const horizonPrefix = forecast.horizonLabel ? `[${forecast.horizonLabel}] ` : "";
+    const summary = el("div", "ap-summary-text", `${horizonPrefix}${buildPlainSummary(forecast)}`);
     card.append(cardTop, summary);
     body.appendChild(card);
 
@@ -365,6 +709,7 @@ export function createOverlay(options: {
       consRow.title = "Click to toggle individual indicators";
       consRow.addEventListener("click", () => {
         techMode = !techMode;
+        activeTab = techMode ? "indicators" : "pulse";
         techBtn.classList.toggle("ap-tech-active", techMode);
         options.onToggleTech?.(techMode);
         render(lastContext, lastForecast, lastLoading, lastError);
@@ -481,9 +826,10 @@ export function createOverlay(options: {
       histRow.appendChild(dotsWrap);
       body.appendChild(histRow);
     }
+    } // end pulse tab
 
     // Expandable Technical Details Drawer
-    if (techMode) {
+    if (activeTab === "indicators" || techMode) {
       const techBox = el("div", "ap-tech-box");
       techBox.appendChild(el("div", "ap-section-title", "Technical Breakdown"));
 
@@ -669,7 +1015,30 @@ export function createOverlay(options: {
 
   function setTechMode(enabled: boolean): void {
     techMode = enabled;
+    if (enabled && activeTab === "pulse") {
+      activeTab = "indicators";
+    } else if (!enabled && activeTab === "indicators") {
+      activeTab = "pulse";
+    }
     techBtn.classList.toggle("ap-tech-active", techMode);
+    if (lastContext || lastForecast) {
+      render(lastContext, lastForecast, lastLoading, lastError);
+    }
+  }
+
+  function setTradingProfile(profile: TradingProfileState): void {
+    profileState = { ...profile };
+    draftStyle = profile.tradingStyle;
+    draftTf = profile.preferredTimeframe;
+    draftTfMode = profile.timeframeMode;
+    updateProfilePill();
+    if (lastContext || lastForecast || !profile.tradingProfileConfirmed) {
+      render(lastContext, lastForecast, lastLoading, lastError);
+    }
+  }
+
+  function setRecordings(nextRecordings: readonly RecordedReading[]): void {
+    recordings = [...nextRecordings];
     if (lastContext || lastForecast) {
       render(lastContext, lastForecast, lastLoading, lastError);
     }
@@ -692,5 +1061,14 @@ export function createOverlay(options: {
     root.remove();
   }
 
-  return { render, setVisible, setPosition, setTechMode, setIndicatorConfig, destroy };
+  return {
+    render,
+    setVisible,
+    setPosition,
+    setTechMode,
+    setTradingProfile,
+    setRecordings,
+    setIndicatorConfig,
+    destroy
+  };
 }
