@@ -157,7 +157,10 @@ chrome.storage.onChanged.addListener((changes, area) => {
     }
     if (
       prev.abstainThreshold !== next.abstainThreshold ||
-      prev.preferPublicFeed !== next.preferPublicFeed
+      prev.preferPublicFeed !== next.preferPublicFeed ||
+      prev.consensusMajorityRatio !== next.consensusMajorityRatio ||
+      JSON.stringify(prev.enabledIndicators ?? []) !== JSON.stringify(next.enabledIndicators ?? []) ||
+      JSON.stringify(prev.customIndicators ?? []) !== JSON.stringify(next.customIndicators ?? [])
     ) {
       void evaluateCurrentChart(true);
     }

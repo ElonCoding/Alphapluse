@@ -648,3 +648,52 @@
   color: #f59e0b;
   line-height: 1.4;
 }
+
+.ap-consensus-box {
+  background: rgba(30, 41, 59, 0.55);
+  border: 1px solid rgba(56, 70, 96, 0.5);
+  border-radius: 8px;
+  padding: 6px 8px;
+  margin-bottom: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.ap-consensus-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.ap-consensus-title {
+  font-size: 10px;
+  font-weight: 700;
+  color: #cbd5e1;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+}
+
+.ap-consensus-counts {
+  font-size: 10px;
+  font-weight: 600;
+  color: #94a3b8;
+}
+
+.ap-silver-pill {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 2px 6px;
+  border-radius: 5px;
+  text-align: center;
+}
+
+.ap-votes-list {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  max-height: 220px;
+  overflow-y: auto;
+  margin-top: 4px;
+}

@@ -1,6 +1,7 @@
 import {
   buildPlainSummary,
   computeSparklineGeometry,
+  formatConsensusSummary,
   formatConvictionLabel,
   formatDataSourceLabel,
   formatDriverDisplay,
@@ -10,6 +11,7 @@ import {
   formatQualityLabel,
   formatRegimeLabel,
   formatSignalTitle,
+  formatSilverBadge,
   getIndicatorTooltip
 } from "../engine/presentation.ts";
 import type { ChartContext, DirectionSignal, ForecastResult } from "../types/market.ts";
@@ -340,6 +342,29 @@ export function createOverlay(options: {
     probSection.append(bar, labels);
     body.appendChild(probSection);
 
+    // Indicator Consensus & Silver Correlation Strip
+    if (forecast.indicatorConsensus && forecast.indicatorConsensus.totalCount > 0) {
+      const ic = forecast.indicatorConsensus;
+      const consBox = el("div", "ap-consensus-box");
+      const consRow = el("div", "ap-consensus-row");
+      consRow.append(
+        el("span", "ap-consensus-title", `Indicators (${ic.totalCount})`),
+        el("span", "ap-consensus-counts", `${ic.buyCount} BUY · ${ic.sellCount} SELL · ${ic.neutralCount} NEUT`)
+      );
+      consBox.appendChild(consRow);
+
+      const silverText = formatSilverBadge(ic);
+      if (silverText) {
+        const sc = ic.silverCorrelation!;
+        const silverCls =
+          sc.vote === "BUY" ? "ap-silver-pill ap-pill-bull" : sc.vote === "SELL" ? "ap-silver-pill ap-pill-bear" : "ap-silver-pill ap-pill-neut";
+        const silverRow = el("div", silverCls, silverText);
+        silverRow.title = "Cross-asset Silver (SI=F) correlation & directional alignment";
+        consBox.appendChild(silverRow);
+      }
+      body.appendChild(consBox);
+    }
+
     // Sparkline + Expected Move / Volatility Strip
     if (forecast.priceContext?.recentCloses.length || forecast.volatilityEstimate > 0) {
       const pulseStrip = el("div", "ap-pulse-strip");
@@ -512,6 +537,32 @@ export function createOverlay(options: {
           grid.appendChild(cell);
         }
         techBox.appendChild(grid);
+      }
+
+      // All Indicator Votes (15+ Consensus Breakdown)
+      if (forecast.indicatorConsensus && forecast.indicatorConsensus.indicators.length > 0) {
+        const ic = forecast.indicatorConsensus;
+        const votesHdr = el("div", "ap-section-title", `Indicator Votes (${formatConsensusSummary(ic)})`);
+        techBox.appendChild(votesHdr);
+        const votesList = el("div", "ap-votes-list");
+        for (const ind of ic.indicators) {
+          const row = el("div", "ap-driver-row");
+          row.title = `${ind.category}: ${ind.reason}`;
+          const right = el("div", "ap-driver-right");
+          const pillCls =
+            ind.vote === "BUY"
+              ? "ap-pill-bull"
+              : ind.vote === "SELL"
+              ? "ap-pill-bear"
+              : "ap-pill-neut";
+          right.append(
+            el("span", "ap-driver-val", ind.valueText),
+            el("span", `ap-driver-pill ${pillCls}`, ind.vote)
+          );
+          row.append(el("span", "ap-driver-name", ind.name), right);
+          votesList.appendChild(row);
+        }
+        techBox.appendChild(votesList);
       }
 
       body.appendChild(techBox);
