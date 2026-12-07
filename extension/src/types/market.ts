@@ -81,6 +81,64 @@ export interface PriceContextSummary {
   recentCloses: number[]; // up to last 24 finalized closes
 }
 
+export type IndicatorVote = "BUY" | "SELL" | "NEUTRAL";
+
+export type IndicatorCategory =
+  | "Momentum"
+  | "Trend"
+  | "Volatility"
+  | "Volume"
+  | "Cross-Asset"
+  | "Custom";
+
+export type CustomIndicatorType =
+  | "ema_cross"
+  | "sma_cross"
+  | "rsi"
+  | "cci"
+  | "williams_r"
+  | "roc"
+  | "bollinger"
+  | "stochastic";
+
+export interface CustomIndicatorConfig {
+  id: string;
+  name: string;
+  type: CustomIndicatorType;
+  period: number;
+  slowPeriod?: number;
+  enabled: boolean;
+}
+
+export interface IndicatorSignalItem {
+  id: string;
+  name: string;
+  category: IndicatorCategory;
+  vote: IndicatorVote;
+  valueText: string;
+  reason: string;
+}
+
+export interface SilverCorrelationInfo {
+  correlation: number;
+  alignment: "same" | "inverse" | "neutral";
+  silverReturn: number;
+  vote: IndicatorVote;
+}
+
+export interface IndicatorConsensus {
+  buyCount: number;
+  sellCount: number;
+  neutralCount: number;
+  totalCount: number;
+  consensusSignal: DirectionSignal;
+  buyRatio: number;
+  sellRatio: number;
+  agreementPct: number;
+  silverCorrelation: SilverCorrelationInfo | null;
+  indicators: IndicatorSignalItem[];
+}
+
 export interface ForecastResult {
   forecastId: string;
   symbol: string;
@@ -109,8 +167,27 @@ export interface ForecastResult {
   features?: FeatureVector | null;
   modelBreakdown?: ModelBreakdown;
   priceContext?: PriceContextSummary | null;
+  indicatorConsensus?: IndicatorConsensus | null;
   generatedAt: number;
 }
+
+export const DEFAULT_ENABLED_INDICATORS: string[] = [
+  "rsi14",
+  "macd",
+  "ema9_21",
+  "sma10_20",
+  "bollinger",
+  "stochastic",
+  "adx14",
+  "cci20",
+  "williamsR14",
+  "mfi14",
+  "obv",
+  "vwap20",
+  "supertrend",
+  "ichimoku",
+  "silverCorr"
+];
 
 export interface ExtensionSettings {
   overlayEnabled: boolean;
@@ -119,6 +196,9 @@ export interface ExtensionSettings {
   preferPublicFeed: boolean;
   overlayPosition: { x: number; y: number } | null;
   showTechnicalDetails?: boolean;
+  enabledIndicators?: string[];
+  customIndicators?: CustomIndicatorConfig[];
+  consensusMajorityRatio?: number; // 0.50 .. 0.85
 }
 
 export const DEFAULT_SETTINGS: ExtensionSettings = {
@@ -127,5 +207,8 @@ export const DEFAULT_SETTINGS: ExtensionSettings = {
   refreshIntervalSec: 15,
   preferPublicFeed: true,
   overlayPosition: null,
-  showTechnicalDetails: false
+  showTechnicalDetails: false,
+  enabledIndicators: [...DEFAULT_ENABLED_INDICATORS],
+  customIndicators: [],
+  consensusMajorityRatio: 0.5
 };
