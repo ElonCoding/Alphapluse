@@ -23,9 +23,14 @@
 
       <section id="setup-section" class="card hidden"></section>
 
+      <section id="custom-site-bar" class="custom-site-bar hidden">
+        <span id="custom-site-label" class="custom-site-label"></span>
+        <button id="enable-custom-site-btn" type="button" class="mini-btn">Show Overlay Here</button>
+      </section>
+
       <section id="status-section" class="card">
         <div class="meta-row">
-          <span id="chart-meta" class="meta">Open a TradingView chart to auto-detect.</span>
+          <span id="chart-meta" class="meta">Open any trading platform chart to auto-detect.</span>
           <span id="price-text" class="price-text">--</span>
         </div>
 
@@ -37,7 +42,7 @@
               <span id="regime-pill" class="regime-pill">--</span>
             </div>
           </div>
-          <div id="summary-text" class="summary-text">Waiting for active TradingView chart...</div>
+          <div id="summary-text" class="summary-text">Waiting for active chart on any trading platform (TradingView, Binomo, Binance, Bybit, OKX, brokers, DEXs)...</div>
         </div>
 
         <div class="prob-wrap">
@@ -80,11 +85,12 @@
 
       <section class="controls">
         <label class="toggle-row">
-          <span>Show TradingView Overlay</span>
+          <span>Show Chart Overlay</span>
           <input id="toggle-overlay" type="checkbox" checked />
         </label>
         <div class="btn-row">
-          <button id="open-tv" type="button" class="btn btn-primary">Open TradingView</button>
+          <select id="platform-launch-select" class="platform-select" title="Select trading platform to open"></select>
+          <button id="open-platform" type="button" class="btn btn-primary">Open</button>
           <button id="open-options" type="button" class="btn">Settings</button>
         </div>
       </section>
