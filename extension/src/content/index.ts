@@ -8,16 +8,37 @@ import {
   type TimeframeMode,
   type TradingStyle
 } from "../types/market.ts";
-import { detectChartFromDocument } from "./detector.ts";
+import {
+  detectPlatformFromUrl,
+  formatGenericPlatformName,
+  isCustomDomainEnabled,
+  isPlatformEnabled
+} from "../engine/platforms.ts";
+import {
+  detectChartFromDocument,
+  detectIntervalAndPriceFromDocument,
+  hasTradingChartEvidence
+} from "./detector.ts";
 import { createOverlay } from "./overlay.ts";
 
+const CONTENT_GUARD_KEY = "__ALPHAPULSE_CONTENT_LOADED__";
+const alreadyLoaded = Boolean((globalThis as Record<string, unknown>)[CONTENT_GUARD_KEY]);
+if (!alreadyLoaded) {
+  (globalThis as Record<string, unknown>)[CONTENT_GUARD_KEY] = true;
+  initContentScript();
+}
+
+function initContentScript(): void {
 let settings: ExtensionSettings = { ...DEFAULT_SETTINGS };
 let lastContextKey = "";
 let currentContext: ChartContext | null = null;
 let currentForecast: ForecastResult | null = null;
 let currentRecordings: RecordedReading[] = [];
+let manualSymbol: string | null = null;
+let forceShowOnPage = false;
 let refreshTimer: number | null = null;
 let debounceTimer: number | null = null;
+let settingsLoadedPromise: Promise<void> | null = null;
 
 const overlay = createOverlay({
   onRefresh: () => {
@@ -93,42 +114,119 @@ const overlay = createOverlay({
     await chrome.runtime.sendMessage({ type: "CLEAR_RECORDINGS" }).catch(() => undefined);
     currentRecordings = [];
     overlay.setRecordings(currentRecordings);
+  },
+  onManualSymbol: (sym: string) => {
+    manualSymbol = sym.trim().toUpperCase() || null;
+    forceShowOnPage = true;
+    void evaluateCurrentChart(true);
+  },
+  onClearManualSymbol: () => {
+    manualSymbol = null;
+    void evaluateCurrentChart(true);
   }
 });
 
-async function loadSettings(): Promise<void> {
-  try {
-    const res = await chrome.storage.local.get(["settings", "signalRecordings"]);
-    if (res.settings) {
-      settings = { ...DEFAULT_SETTINGS, ...res.settings };
+overlay.setVisible(false);
+
+function loadSettings(): Promise<void> {
+  if (settingsLoadedPromise) return settingsLoadedPromise;
+  settingsLoadedPromise = (async () => {
+    try {
+      const res = await chrome.storage.local.get(["settings", "signalRecordings"]);
+      if (res.settings) {
+        settings = { ...DEFAULT_SETTINGS, ...res.settings };
+      }
+      if (Array.isArray(res.signalRecordings)) {
+        currentRecordings = res.signalRecordings as RecordedReading[];
+      }
+      const pagePlatform = detectPlatformFromUrl(document.location.href);
+      const isCustom = isCustomDomainEnabled(document.location.href, settings.customPlatformDomains);
+      const hasKnownPlatform =
+        (pagePlatform !== null && isPlatformEnabled(pagePlatform.id, settings.enabledPlatforms)) ||
+        isCustom;
+      const hasChartEvidence = hasTradingChartEvidence(document);
+      overlay.setVisible(
+        settings.overlayEnabled &&
+          (hasKnownPlatform || hasChartEvidence || Boolean(currentContext) || forceShowOnPage)
+      );
+      overlay.setPosition(settings.overlayPosition);
+      overlay.setTechMode(Boolean(settings.showTechnicalDetails));
+      overlay.setTradingProfile({
+        tradingStyle: settings.tradingStyle ?? "intraday",
+        preferredTimeframe: settings.preferredTimeframe ?? "15m",
+        timeframeMode: settings.timeframeMode ?? "chart_sync",
+        tradingProfileConfirmed: Boolean(settings.tradingProfileConfirmed)
+      });
+      overlay.setRecordings(currentRecordings);
+      overlay.setIndicatorConfig(
+        Array.isArray(settings.enabledIndicators)
+          ? settings.enabledIndicators
+          : DEFAULT_ENABLED_INDICATORS,
+        settings.customIndicators ?? []
+      );
+    } catch {
+      // Ignore storage errors outside extension context
     }
-    if (Array.isArray(res.signalRecordings)) {
-      currentRecordings = res.signalRecordings as RecordedReading[];
-    }
-    overlay.setVisible(settings.overlayEnabled);
-    overlay.setPosition(settings.overlayPosition);
-    overlay.setTechMode(Boolean(settings.showTechnicalDetails));
-    overlay.setTradingProfile({
-      tradingStyle: settings.tradingStyle ?? "intraday",
-      preferredTimeframe: settings.preferredTimeframe ?? "15m",
-      timeframeMode: settings.timeframeMode ?? "chart_sync",
-      tradingProfileConfirmed: Boolean(settings.tradingProfileConfirmed)
-    });
-    overlay.setRecordings(currentRecordings);
-    overlay.setIndicatorConfig(
-      Array.isArray(settings.enabledIndicators)
-        ? settings.enabledIndicators
-        : DEFAULT_ENABLED_INDICATORS,
-      settings.customIndicators ?? []
-    );
-  } catch {
-    // Ignore storage errors outside extension context
-  }
+  })();
+  return settingsLoadedPromise;
 }
 
 async function evaluateCurrentChart(force = false): Promise<void> {
-  const ctx = detectChartFromDocument(document);
+  await loadSettings();
+  const pagePlatform = detectPlatformFromUrl(document.location.href);
+  if (pagePlatform && !isPlatformEnabled(pagePlatform.id, settings.enabledPlatforms)) {
+    currentContext = null;
+    lastContextKey = "";
+    currentForecast = null;
+    overlay.setVisible(false);
+    overlay.render(null, null, false);
+    return;
+  }
+
+  let ctx = detectChartFromDocument(document);
+  if (ctx && !isPlatformEnabled(ctx.platformId, settings.enabledPlatforms)) {
+    currentContext = null;
+    lastContextKey = "";
+    currentForecast = null;
+    overlay.setVisible(false);
+    overlay.render(null, null, false);
+    return;
+  }
+
+  if (manualSymbol) {
+    const domMeta = detectIntervalAndPriceFromDocument(document);
+    const normalizedManual = manualSymbol.replace(/\s*\(?\bOTC\)?$/i, "").trim();
+    ctx = {
+      symbol: normalizedManual || manualSymbol,
+      rawSymbol: manualSymbol,
+      exchange: ctx?.exchange ?? "UNKNOWN",
+      interval: domMeta.interval ?? ctx?.interval ?? settings.preferredTimeframe ?? "5m",
+      lastPrice: domMeta.lastPrice ?? ctx?.lastPrice ?? null,
+      ohlcvFromDom:
+        (domMeta.lastPrice ?? ctx?.lastPrice ?? null) !== null
+          ? { close: (domMeta.lastPrice ?? ctx?.lastPrice)! }
+          : null,
+      detectedAt: Date.now(),
+      sourceUrl: document.location.href,
+      platformId: pagePlatform?.id ?? "generic",
+      platformName: pagePlatform?.name ?? formatGenericPlatformName(document.location.href)
+    };
+  }
+
+  const isCustom = isCustomDomainEnabled(document.location.href, settings.customPlatformDomains);
+  const hasChartEvidence = hasTradingChartEvidence(document);
+  const shouldShow =
+    settings.overlayEnabled &&
+    (Boolean(pagePlatform) || isCustom || Boolean(ctx) || hasChartEvidence || forceShowOnPage);
+
+  overlay.setVisible(shouldShow);
   currentContext = ctx;
+
+  if (!shouldShow) {
+    lastContextKey = "";
+    currentForecast = null;
+    return;
+  }
 
   if (!ctx) {
     lastContextKey = "";
@@ -187,7 +285,7 @@ function scheduleRefreshLoop(): void {
   }, ms);
 }
 
-// Observe TradingView SPA title/DOM mutations for symbol/timeframe switches
+// Observe SPA title/DOM mutations for symbol/timeframe switches
 const observer = new MutationObserver(() => {
   if (debounceTimer !== null) window.clearTimeout(debounceTimer);
   debounceTimer = window.setTimeout(() => {
@@ -216,6 +314,28 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     settings.overlayEnabled = Boolean(message.enabled);
     overlay.setVisible(settings.overlayEnabled);
     sendResponse({ ok: true });
+    return true;
+  }
+  if (message?.type === "FORCE_SHOW_OVERLAY") {
+    forceShowOnPage = true;
+    if (!settings.overlayEnabled) {
+      settings.overlayEnabled = true;
+      void chrome.storage.local.set({ settings }).catch(() => undefined);
+    }
+    void evaluateCurrentChart(true).then(() => {
+      sendResponse({ context: currentContext, forecast: currentForecast });
+    });
+    return true;
+  }
+  if (message?.type === "SET_MANUAL_SYMBOL") {
+    manualSymbol =
+      typeof message.symbol === "string" && message.symbol.trim()
+        ? message.symbol.trim().toUpperCase()
+        : null;
+    forceShowOnPage = true;
+    void evaluateCurrentChart(true).then(() => {
+      sendResponse({ context: currentContext, forecast: currentForecast });
+    });
     return true;
   }
   return false;
@@ -273,7 +393,8 @@ chrome.storage.onChanged.addListener((changes, area) => {
       prev.preferPublicFeed !== next.preferPublicFeed ||
       prev.consensusMajorityRatio !== next.consensusMajorityRatio ||
       JSON.stringify(prev.enabledIndicators ?? []) !== JSON.stringify(next.enabledIndicators ?? []) ||
-      JSON.stringify(prev.customIndicators ?? []) !== JSON.stringify(next.customIndicators ?? [])
+      JSON.stringify(prev.customIndicators ?? []) !== JSON.stringify(next.customIndicators ?? []) ||
+      JSON.stringify(prev.enabledPlatforms ?? []) !== JSON.stringify(next.enabledPlatforms ?? [])
     ) {
       overlay.setIndicatorConfig(
         Array.isArray(next.enabledIndicators)
@@ -293,3 +414,4 @@ void loadSettings().then(() => {
   scheduleRefreshLoop();
   void evaluateCurrentChart(true);
 });
+}
