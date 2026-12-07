@@ -16,16 +16,28 @@ import {
   getIndicatorTooltip
 } from "../engine/presentation.ts";
 import {
+  getTradingProfile,
+  SUPPORTED_TIMEFRAMES,
+  TRADING_PROFILES,
+  TRADING_STYLE_ORDER
+} from "../engine/tradingProfile.ts";
+import {
   DEFAULT_ENABLED_INDICATORS,
   DEFAULT_SETTINGS,
   type ChartContext,
   type CustomIndicatorConfig,
   type DirectionSignal,
   type ExtensionSettings,
-  type ForecastResult
+  type ForecastResult,
+  type RecordedReading,
+  type TimeframeMode,
+  type TradingStyle
 } from "../types/market.ts";
 
 const statusDotEl = document.getElementById("status-dot")!;
+const profilePillEl = document.getElementById("profile-pill")!;
+const setupSectionEl = document.getElementById("setup-section")!;
+const statusSectionEl = document.getElementById("status-section")!;
 const toggleTechBtn = document.getElementById("toggle-tech")!;
 const refreshBtn = document.getElementById("refresh-btn") as HTMLButtonElement;
 const chartMetaEl = document.getElementById("chart-meta")!;
@@ -45,6 +57,7 @@ const estMoveValEl = document.getElementById("est-move-val")!;
 const volValEl = document.getElementById("vol-val")!;
 const consensusBoxEl = document.getElementById("consensus-box")!;
 const driversBoxEl = document.getElementById("drivers-box")!;
+const historyBoxEl = document.getElementById("history-box")!;
 const techBoxEl = document.getElementById("tech-box")!;
 const sourceTextEl = document.getElementById("source-text")!;
 const toggleOverlayEl = document.getElementById("toggle-overlay") as HTMLInputElement;
@@ -53,7 +66,13 @@ const openOptionsBtn = document.getElementById("open-options")!;
 
 let currentContext: ChartContext | null = null;
 let currentForecast: ForecastResult | null = null;
+let currentRecordings: RecordedReading[] = [];
 let showTech = false;
+let setupOpen = false;
+let currentSettings: ExtensionSettings = { ...DEFAULT_SETTINGS };
+let draftStyle: TradingStyle = "intraday";
+let draftTf = "15m";
+let draftTfMode: TimeframeMode = "chart_sync";
 let currentEnabledIndicators: string[] = [...DEFAULT_ENABLED_INDICATORS];
 let currentCustomIndicators: CustomIndicatorConfig[] = [];
 
@@ -118,14 +137,15 @@ function renderState(context: ChartContext | null, forecast: ForecastResult | nu
   currentForecast = forecast;
 
   if (context) {
-    chartMetaEl.textContent = `${context.symbol} · ${context.interval} (${context.exchange})`;
+    const tf = forecast?.interval ?? context.interval;
+    chartMetaEl.textContent = `${context.symbol} · ${tf} (${context.exchange})`;
   } else if (forecast) {
     chartMetaEl.textContent = `${forecast.symbol} · ${forecast.interval} (${forecast.exchange})`;
   } else {
     chartMetaEl.textContent = "Open a TradingView chart to auto-detect.";
   }
 
-  const livePrice = context?.lastPrice ?? forecast?.priceContext?.currentClose ?? null;
+  const livePrice = context?.lastPrice ?? forecast?.liveChartPrice ?? forecast?.priceContext?.currentClose ?? null;
   priceTextEl.textContent = formatPrice(livePrice);
 
   if (!forecast) {
@@ -179,7 +199,8 @@ function renderState(context: ChartContext | null, forecast: ForecastResult | nu
   regimePillEl.textContent = regimeInfo.title;
   regimePillEl.className = `regime-pill mood-${regimeInfo.mood}`;
   regimePillEl.title = regimeInfo.hint;
-  summaryTextEl.textContent = buildPlainSummary(forecast);
+  const horizonPrefix = forecast.horizonLabel ? `[${forecast.horizonLabel}] ` : "";
+  summaryTextEl.textContent = `${horizonPrefix}${buildPlainSummary(forecast)}`;
 
   probUpBarEl.style.width = `${(forecast.probabilities.up * 100).toFixed(1)}%`;
   probFlatBarEl.style.width = `${(forecast.probabilities.flat * 100).toFixed(1)}%`;
@@ -413,7 +434,12 @@ async function refreshPopupFromActiveTab(): Promise<void> {
         forecast?: ForecastResult | null;
       };
       if (res) {
+        const storedRec = await chrome.storage.local.get(["signalRecordings"]);
+        currentRecordings = Array.isArray(storedRec.signalRecordings)
+          ? (storedRec.signalRecordings as RecordedReading[])
+          : currentRecordings;
         renderState(res.context ?? null, res.forecast ?? null);
+        renderHistoryBox(res.forecast ?? null);
       }
     }
   } catch {
@@ -459,9 +485,246 @@ async function removeCustomIndicatorFromPopup(id: string): Promise<void> {
   await refreshPopupFromActiveTab();
 }
 
+function updateProfilePill(): void {
+  if (!currentSettings.tradingProfileConfirmed) {
+    profilePillEl.textContent = "SETUP ▾";
+    profilePillEl.classList.add("unconfirmed");
+    return;
+  }
+  profilePillEl.classList.remove("unconfirmed");
+  const preset = getTradingProfile(currentSettings.tradingStyle);
+  const tfLabel =
+    currentSettings.timeframeMode === "locked"
+      ? currentSettings.preferredTimeframe ?? preset.defaultTimeframe
+      : "SYNC";
+  profilePillEl.textContent = `${preset.shortTag} · ${tfLabel} ▾`;
+}
+
+function renderPopupSetup(): void {
+  const needsSetup = !currentSettings.tradingProfileConfirmed || setupOpen;
+  if (!needsSetup) {
+    setupSectionEl.classList.add("hidden");
+    statusSectionEl.classList.remove("hidden");
+    return;
+  }
+
+  setupSectionEl.classList.remove("hidden");
+  statusSectionEl.classList.add("hidden");
+  setupSectionEl.replaceChildren();
+
+  setupSectionEl.append(
+    el("div", "setup-title", "Configure Your Trading Pulse"),
+    el(
+      "div",
+      "setup-sub",
+      "Choose your trading type & timeframe so readings, recordings, and historical data match your strategy."
+    ),
+    el("div", "setup-lbl", "1. Trading Type")
+  );
+
+  const styleGrid = el("div", "setup-style-grid");
+  for (const styleKey of TRADING_STYLE_ORDER) {
+    const preset = TRADING_PROFILES[styleKey];
+    const btn = el(
+      "button",
+      draftStyle === styleKey ? "setup-style-btn active" : "setup-style-btn"
+    );
+    btn.type = "button";
+    btn.append(
+      el("span", "setup-style-name", preset.label),
+      el("span", "setup-style-range", preset.recommendedTimeframes.slice(0, 3).join(" / "))
+    );
+    btn.addEventListener("click", () => {
+      draftStyle = styleKey;
+      if (!preset.recommendedTimeframes.includes(draftTf)) {
+        draftTf = preset.defaultTimeframe;
+      }
+      renderPopupSetup();
+    });
+    styleGrid.appendChild(btn);
+  }
+  setupSectionEl.appendChild(styleGrid);
+
+  const activePreset = TRADING_PROFILES[draftStyle];
+  setupSectionEl.appendChild(el("div", "setup-lbl", "2. Timeframe"));
+  const tfGrid = el("div", "setup-tf-grid");
+
+  const syncBtn = el(
+    "button",
+    draftTfMode === "chart_sync" ? "setup-tf-btn active" : "setup-tf-btn",
+    "Sync Chart"
+  );
+  syncBtn.type = "button";
+  syncBtn.addEventListener("click", () => {
+    draftTfMode = "chart_sync";
+    renderPopupSetup();
+  });
+  tfGrid.appendChild(syncBtn);
+
+  for (const tf of SUPPORTED_TIMEFRAMES) {
+    const isRec = activePreset.recommendedTimeframes.includes(tf);
+    const isSel = draftTfMode === "locked" && draftTf === tf;
+    const cls = isSel ? "setup-tf-btn active" : isRec ? "setup-tf-btn rec" : "setup-tf-btn";
+    const btn = el("button", cls, tf);
+    btn.type = "button";
+    btn.addEventListener("click", () => {
+      draftTfMode = "locked";
+      draftTf = tf;
+      renderPopupSetup();
+    });
+    tfGrid.appendChild(btn);
+  }
+  setupSectionEl.appendChild(tfGrid);
+
+  setupSectionEl.appendChild(
+    el("div", "setup-hint", `${activePreset.label}: ${activePreset.description} (${activePreset.riskNote}).`)
+  );
+
+  const actions = el("div", "setup-actions");
+  const cta = el("button", "btn btn-primary", "Activate AlphaPulse →");
+  cta.type = "button";
+  cta.addEventListener("click", async () => {
+    const stored = await chrome.storage.local.get(["settings"]);
+    const next: ExtensionSettings = {
+      ...DEFAULT_SETTINGS,
+      ...(stored.settings ?? {}),
+      tradingStyle: draftStyle,
+      preferredTimeframe: draftTf,
+      timeframeMode: draftTfMode,
+      tradingProfileConfirmed: true
+    };
+    currentSettings = next;
+    setupOpen = false;
+    await chrome.storage.local.set({ settings: next });
+    updateProfilePill();
+    renderPopupSetup();
+    await refreshPopupFromActiveTab();
+  });
+  actions.appendChild(cta);
+
+  if (currentSettings.tradingProfileConfirmed) {
+    const cancel = el("button", "btn", "Cancel");
+    cancel.type = "button";
+    cancel.addEventListener("click", () => {
+      setupOpen = false;
+      renderPopupSetup();
+    });
+    actions.appendChild(cancel);
+  }
+  setupSectionEl.appendChild(actions);
+}
+
+function renderHistoryBox(forecast: ForecastResult | null): void {
+  const hs = forecast?.historicalSummary ?? null;
+  if (!hs && currentRecordings.length === 0) {
+    historyBoxEl.classList.add("hidden");
+    historyBoxEl.replaceChildren();
+    return;
+  }
+
+  historyBoxEl.classList.remove("hidden");
+  historyBoxEl.replaceChildren();
+
+  const hdr = el("div", "hist-hdr");
+  hdr.append(
+    el("span", "section-title", `History & Recordings (${currentRecordings.length})`),
+    (() => {
+      const wrap = el("div", "hist-actions");
+      if (forecast) {
+        const recBtn = el("button", "mini-btn", "+ Record");
+        recBtn.type = "button";
+        recBtn.addEventListener("click", async () => {
+          const res = (await chrome.runtime.sendMessage({
+            type: "RECORD_NOW",
+            payload: forecast
+          })) as { recordings?: RecordedReading[] } | undefined;
+          if (Array.isArray(res?.recordings)) {
+            currentRecordings = res.recordings;
+            renderHistoryBox(currentForecast);
+          }
+        });
+        wrap.appendChild(recBtn);
+      }
+      if (currentRecordings.length > 0) {
+        const clrBtn = el("button", "mini-btn mini-danger", "Clear");
+        clrBtn.type = "button";
+        clrBtn.addEventListener("click", async () => {
+          await chrome.runtime.sendMessage({ type: "CLEAR_RECORDINGS" });
+          currentRecordings = [];
+          renderHistoryBox(currentForecast);
+        });
+        wrap.appendChild(clrBtn);
+      }
+      return wrap;
+    })()
+  );
+  historyBoxEl.appendChild(hdr);
+
+  if (hs) {
+    const summaryLine = el(
+      "div",
+      "hist-pulse-line",
+      `${hs.interval} · ${hs.barsLoaded} bars · H ${formatPrice(hs.periodHigh)} / L ${formatPrice(hs.periodLow)} (${formatPercent(hs.periodChangePct, true, 2)})`
+    );
+    historyBoxEl.appendChild(summaryLine);
+  }
+
+  if (currentRecordings.length > 0) {
+    const list = el("div", "rec-list");
+    for (const r of currentRecordings.slice(0, 6)) {
+      const row = el("div", "rec-row");
+      const t = new Date(r.recordedAt).toLocaleTimeString([], {
+        hour: "2-digit",
+        minute: "2-digit"
+      });
+      const badgeCls =
+        r.abstained || r.signal === "NEUTRAL"
+          ? "driver-pill pill-neut"
+          : r.signal === "UP"
+          ? "driver-pill pill-bull"
+          : "driver-pill pill-bear";
+      const badgeTxt =
+        r.abstained || r.signal === "NEUTRAL"
+          ? "WAIT"
+          : r.signal === "UP"
+          ? "BUY"
+          : "SELL";
+      const preset = getTradingProfile(r.tradingStyle);
+      row.append(
+        el("span", "rec-meta", `${t} · ${r.symbol} ${r.interval} (${preset.shortTag})`),
+        el("span", "rec-price", formatPrice(r.price)),
+        el("span", badgeCls, badgeTxt)
+      );
+      list.appendChild(row);
+    }
+    historyBoxEl.appendChild(list);
+  }
+}
+
+profilePillEl.addEventListener("click", () => {
+  draftStyle = currentSettings.tradingStyle ?? "intraday";
+  draftTf = currentSettings.preferredTimeframe ?? "15m";
+  draftTfMode = currentSettings.timeframeMode ?? "chart_sync";
+  setupOpen = !setupOpen;
+  renderPopupSetup();
+});
+
 async function init(): Promise<void> {
-  const stored = await chrome.storage.local.get(["settings", "lastForecast", "lastContext"]);
+  const stored = await chrome.storage.local.get([
+    "settings",
+    "lastForecast",
+    "lastContext",
+    "signalRecordings"
+  ]);
   const settings: ExtensionSettings = { ...DEFAULT_SETTINGS, ...(stored.settings ?? {}) };
+  currentSettings = settings;
+  draftStyle = settings.tradingStyle ?? "intraday";
+  draftTf = settings.preferredTimeframe ?? "15m";
+  draftTfMode = settings.timeframeMode ?? "chart_sync";
+  currentRecordings = Array.isArray(stored.signalRecordings)
+    ? (stored.signalRecordings as RecordedReading[])
+    : [];
+
   toggleOverlayEl.checked = settings.overlayEnabled;
   showTech = Boolean(settings.showTechnicalDetails);
   toggleTechBtn.classList.toggle("active", showTech);
@@ -469,6 +732,9 @@ async function init(): Promise<void> {
     ? settings.enabledIndicators
     : [...DEFAULT_ENABLED_INDICATORS];
   currentCustomIndicators = settings.customIndicators ?? [];
+
+  updateProfilePill();
+  renderPopupSetup();
 
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   if (tab?.id && tab.url?.includes("tradingview.com")) {
@@ -479,6 +745,7 @@ async function init(): Promise<void> {
       };
       if (res) {
         renderState(res.context ?? null, res.forecast ?? null);
+        renderHistoryBox(res.forecast ?? null);
         return;
       }
     } catch {
@@ -486,10 +753,9 @@ async function init(): Promise<void> {
     }
   }
 
-  renderState(
-    (stored.lastContext as ChartContext | undefined) ?? null,
-    (stored.lastForecast as ForecastResult | undefined) ?? null
-  );
+  const lastFc = (stored.lastForecast as ForecastResult | undefined) ?? null;
+  renderState((stored.lastContext as ChartContext | undefined) ?? null, lastFc);
+  renderHistoryBox(lastFc);
 }
 
 refreshBtn.addEventListener("click", async () => {
@@ -502,7 +768,12 @@ refreshBtn.addEventListener("click", async () => {
         forecast?: ForecastResult | null;
       };
       if (res) {
+        const storedRec = await chrome.storage.local.get(["signalRecordings"]);
+        currentRecordings = Array.isArray(storedRec.signalRecordings)
+          ? (storedRec.signalRecordings as RecordedReading[])
+          : currentRecordings;
         renderState(res.context ?? null, res.forecast ?? null);
+        renderHistoryBox(res.forecast ?? null);
       }
     }
   } catch {
@@ -547,6 +818,20 @@ openTvBtn.addEventListener("click", () => {
 
 openOptionsBtn.addEventListener("click", () => {
   void chrome.runtime.openOptionsPage();
+});
+
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === "local" && changes.signalRecordings && "newValue" in changes.signalRecordings) {
+    currentRecordings = Array.isArray(changes.signalRecordings.newValue)
+      ? (changes.signalRecordings.newValue as RecordedReading[])
+      : [];
+    renderHistoryBox(currentForecast);
+  }
+  if (area === "local" && changes.settings?.newValue) {
+    currentSettings = { ...DEFAULT_SETTINGS, ...changes.settings.newValue };
+    updateProfilePill();
+    renderPopupSetup();
+  }
 });
 
 void init();

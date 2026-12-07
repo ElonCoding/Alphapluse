@@ -12,7 +12,7 @@
         <div class="brand">
           <span id="status-dot" class="dot dot-idle"></span>
           <span>AlphaPulse</span>
-          <span class="ai-pill">AI</span>
+          <button id="profile-pill" type="button" class="profile-pill" title="Configure trading style & timeframe">SETUP ▾</button>
         </div>
         <div class="header-right">
           <button id="toggle-tech" type="button" class="tech-btn" title="Toggle technical metrics">Tech</button>
@@ -20,6 +20,8 @@
           <span class="tag">100% Free</span>
         </div>
       </header>
+
+      <section id="setup-section" class="card hidden"></section>
 
       <section id="status-section" class="card">
         <div class="meta-row">
@@ -68,6 +70,8 @@
         <div id="consensus-box" class="consensus-box hidden"></div>
 
         <div id="drivers-box" class="drivers-box hidden"></div>
+
+        <div id="history-box" class="history-box hidden"></div>
 
         <div id="tech-box" class="tech-box hidden"></div>
 

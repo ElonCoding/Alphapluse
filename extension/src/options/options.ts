@@ -4,10 +4,15 @@ import {
   DEFAULT_SETTINGS,
   type CustomIndicatorConfig,
   type CustomIndicatorType,
-  type ExtensionSettings
+  type ExtensionSettings,
+  type TimeframeMode,
+  type TradingStyle
 } from "../types/market.ts";
 
 const form = document.getElementById("settings-form") as HTMLFormElement;
+const tradingStyleEl = document.getElementById("tradingStyle") as HTMLSelectElement;
+const timeframeModeEl = document.getElementById("timeframeMode") as HTMLSelectElement;
+const preferredTimeframeEl = document.getElementById("preferredTimeframe") as HTMLSelectElement;
 const overlayEnabledEl = document.getElementById("overlayEnabled") as HTMLInputElement;
 const showTechnicalDetailsEl = document.getElementById("showTechnicalDetails") as HTMLInputElement;
 const preferPublicFeedEl = document.getElementById("preferPublicFeed") as HTMLInputElement;
@@ -131,6 +136,9 @@ function renderCustomIndicators(): void {
 }
 
 function applyToForm(s: ExtensionSettings): void {
+  tradingStyleEl.value = s.tradingStyle ?? "intraday";
+  timeframeModeEl.value = s.timeframeMode ?? "chart_sync";
+  preferredTimeframeEl.value = s.preferredTimeframe ?? "15m";
   overlayEnabledEl.checked = s.overlayEnabled;
   showTechnicalDetailsEl.checked = Boolean(s.showTechnicalDetails);
   preferPublicFeedEl.checked = s.preferPublicFeed;
@@ -213,7 +221,11 @@ form.addEventListener("submit", async (e) => {
     refreshIntervalSec: Math.min(300, Math.max(10, Number(refreshIntervalSecEl.value) || 15)),
     overlayPosition: existing.overlayPosition ?? null,
     enabledIndicators: Array.from(selectedBuiltin),
-    customIndicators: [...customIndicators]
+    customIndicators: [...customIndicators],
+    tradingStyle: tradingStyleEl.value as TradingStyle,
+    timeframeMode: timeframeModeEl.value as TimeframeMode,
+    preferredTimeframe: preferredTimeframeEl.value,
+    tradingProfileConfirmed: true
   };
   await chrome.storage.local.set({ settings: next });
   statusMsgEl.textContent = "Saved!";
