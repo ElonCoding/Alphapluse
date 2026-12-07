@@ -1,3 +1,5 @@
+import { DEFAULT_ENABLED_PLATFORMS, type TradingPlatformId } from "../engine/platforms.ts";
+
 export type DirectionSignal = "UP" | "DOWN" | "NEUTRAL";
 
 export type TradingStyle = "scalping" | "intraday" | "swing" | "position" | "custom";
@@ -81,6 +83,8 @@ export interface ChartContext {
   ohlcvFromDom: Partial<Pick<Candle, "open" | "high" | "low" | "close" | "volume">> | null;
   detectedAt: number;    // UTC ms
   sourceUrl: string;
+  platformId?: TradingPlatformId;
+  platformName?: string;
 }
 
 export interface FeatureVector {
@@ -230,6 +234,8 @@ export interface ForecastResult {
   horizonLabel?: string;
   liveChartPrice?: number | null;
   historicalSummary?: HistoricalSummary | null;
+  platformId?: TradingPlatformId;
+  platformName?: string;
   generatedAt: number;
 }
 
@@ -265,6 +271,8 @@ export interface ExtensionSettings {
   preferredTimeframe?: string;
   timeframeMode?: TimeframeMode;
   tradingProfileConfirmed?: boolean;
+  enabledPlatforms?: string[];
+  customPlatformDomains?: string[];
 }
 
 export const DEFAULT_SETTINGS: ExtensionSettings = {
@@ -280,5 +288,7 @@ export const DEFAULT_SETTINGS: ExtensionSettings = {
   tradingStyle: "intraday",
   preferredTimeframe: "15m",
   timeframeMode: "chart_sync",
-  tradingProfileConfirmed: false
+  tradingProfileConfirmed: false,
+  enabledPlatforms: [...DEFAULT_ENABLED_PLATFORMS],
+  customPlatformDomains: []
 };
