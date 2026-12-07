@@ -2,6 +2,11 @@ import { isSilverSymbol } from "../engine/consensus.ts";
 import { DomPriceBuffer, fetchPublicCandles } from "../engine/dataSource.ts";
 import { extractFeatures } from "../engine/features.ts";
 import { predictDirection } from "../engine/model.ts";
+import {
+  buildOriginPattern,
+  DEFAULT_ENABLED_PLATFORMS,
+  normalizeCustomDomain
+} from "../engine/platforms.ts";
 import { appendReadingRecord, createReadingRecord } from "../engine/recorder.ts";
 import { resolveEffectiveInterval, resolveTradingCalibration } from "../engine/tradingProfile.ts";
 import {
@@ -154,6 +159,9 @@ async function handleAnalyzeChart(ctx: ChartContext, tabId?: number): Promise<Fo
     liveChartPrice: ctx.lastPrice
   });
 
+  if (ctx.platformId) forecast.platformId = ctx.platformId;
+  if (ctx.platformName) forecast.platformName = ctx.platformName;
+
   if (settings.tradingProfileConfirmed) {
     updateBadge(forecast, tabId);
   }
@@ -179,13 +187,83 @@ async function handleAnalyzeChart(ctx: ChartContext, tabId?: number): Promise<Fo
   return forecast;
 }
 
-chrome.runtime.onInstalled.addListener(() => {
-  void chrome.storage.local.get(["settings"]).then((res) => {
-    if (!res.settings) {
-      return chrome.storage.local.set({ settings: DEFAULT_SETTINGS });
+const CUSTOM_SCRIPTS_ID = "alphapulse-custom-platforms";
+
+async function syncCustomPlatformScripts(domains?: string[]): Promise<void> {
+  if (!chrome.scripting?.registerContentScripts) return;
+  try {
+    const rawList = Array.isArray(domains) ? domains : (await getSettings()).customPlatformDomains ?? [];
+    const matches: string[] = [];
+    for (const item of rawList) {
+      const normalized = normalizeCustomDomain(item);
+      if (!normalized) continue;
+      const pattern = buildOriginPattern(normalized);
+      const granted = await chrome.permissions
+        .contains({ origins: [pattern] })
+        .catch(() => false);
+      if (granted) {
+        matches.push(pattern);
+      }
     }
-    return undefined;
+
+    await chrome.scripting
+      .unregisterContentScripts({ ids: [CUSTOM_SCRIPTS_ID] })
+      .catch(() => undefined);
+
+    if (matches.length > 0) {
+      await chrome.scripting.registerContentScripts([
+        {
+          id: CUSTOM_SCRIPTS_ID,
+          matches,
+          js: ["content/index.js"],
+          css: ["content/overlay.css"],
+          runAt: "document_idle"
+        }
+      ]);
+    }
+  } catch {
+    // Ignore scripting registration errors in restricted contexts
+  }
+}
+
+chrome.runtime.onInstalled.addListener((details) => {
+  void chrome.storage.local.get(["settings"]).then(async (res) => {
+    if (!res.settings) {
+      await chrome.storage.local.set({ settings: DEFAULT_SETTINGS });
+    } else if (details.reason === "update") {
+      const existing = res.settings as ExtensionSettings;
+      if (Array.isArray(existing.enabledPlatforms) && existing.enabledPlatforms.length > 0) {
+        const merged = Array.from(
+          new Set([...existing.enabledPlatforms, ...DEFAULT_ENABLED_PLATFORMS])
+        );
+        if (merged.length !== existing.enabledPlatforms.length) {
+          await chrome.storage.local.set({
+            settings: { ...existing, enabledPlatforms: merged }
+          });
+        }
+      }
+    }
+    await syncCustomPlatformScripts(
+      (res.settings as ExtensionSettings | undefined)?.customPlatformDomains
+    );
   });
+});
+
+chrome.runtime.onStartup?.addListener(() => {
+  void syncCustomPlatformScripts();
+});
+
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === "local" && changes.settings?.newValue) {
+    const next = changes.settings.newValue as ExtensionSettings;
+    const prev = changes.settings.oldValue as ExtensionSettings | undefined;
+    if (
+      JSON.stringify(prev?.customPlatformDomains ?? []) !==
+      JSON.stringify(next.customPlatformDomains ?? [])
+    ) {
+      void syncCustomPlatformScripts(next.customPlatformDomains);
+    }
+  }
 });
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
