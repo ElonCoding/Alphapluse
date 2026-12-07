@@ -1,6 +1,7 @@
 import {
   buildPlainSummary,
   computeSparklineGeometry,
+  formatConsensusSummary,
   formatConvictionLabel,
   formatDataSourceLabel,
   formatDriverDisplay,
@@ -10,6 +11,7 @@ import {
   formatQualityLabel,
   formatRegimeLabel,
   formatSignalTitle,
+  formatSilverBadge,
   getIndicatorTooltip
 } from "../engine/presentation.ts";
 import {
@@ -38,6 +40,7 @@ const pulseStripEl = document.getElementById("pulse-strip")!;
 const sparkWrapEl = document.getElementById("spark-wrap")!;
 const estMoveValEl = document.getElementById("est-move-val")!;
 const volValEl = document.getElementById("vol-val")!;
+const consensusBoxEl = document.getElementById("consensus-box")!;
 const driversBoxEl = document.getElementById("drivers-box")!;
 const techBoxEl = document.getElementById("tech-box")!;
 const sourceTextEl = document.getElementById("source-text")!;
@@ -138,6 +141,7 @@ function renderState(context: ChartContext | null, forecast: ForecastResult | nu
       el("span", "lbl-down", "↓ Down --")
     );
     pulseStripEl.classList.add("hidden");
+    consensusBoxEl.classList.add("hidden");
     driversBoxEl.classList.add("hidden");
     techBoxEl.classList.add("hidden");
     sourceTextEl.textContent = "Source: waiting";
@@ -204,6 +208,28 @@ function renderState(context: ChartContext | null, forecast: ForecastResult | nu
     volValEl.textContent = formatPercent(forecast.volatilityEstimate, false, 2);
   } else {
     pulseStripEl.classList.add("hidden");
+  }
+
+  // Indicator Consensus & Silver Correlation
+  consensusBoxEl.replaceChildren();
+  if (forecast.indicatorConsensus && forecast.indicatorConsensus.totalCount > 0) {
+    const ic = forecast.indicatorConsensus;
+    consensusBoxEl.classList.remove("hidden");
+    const row = el("div", "consensus-row");
+    row.append(
+      el("span", "consensus-title", `Indicators (${ic.totalCount})`),
+      el("span", "consensus-counts", `${ic.buyCount} BUY · ${ic.sellCount} SELL · ${ic.neutralCount} NEUT`)
+    );
+    consensusBoxEl.appendChild(row);
+    const silverText = formatSilverBadge(ic);
+    if (silverText) {
+      const sc = ic.silverCorrelation!;
+      const pillCls =
+        sc.vote === "BUY" ? "silver-pill pill-bull" : sc.vote === "SELL" ? "silver-pill pill-bear" : "silver-pill pill-neut";
+      consensusBoxEl.appendChild(el("div", pillCls, silverText));
+    }
+  } else {
+    consensusBoxEl.classList.add("hidden");
   }
 
   // Top drivers
@@ -307,6 +333,26 @@ function renderState(context: ChartContext | null, forecast: ForecastResult | nu
         grid.appendChild(cell);
       }
       techBoxEl.appendChild(grid);
+    }
+
+    if (forecast.indicatorConsensus && forecast.indicatorConsensus.indicators.length > 0) {
+      const ic = forecast.indicatorConsensus;
+      techBoxEl.appendChild(el("div", "votes-hdr", `Indicator Votes (${formatConsensusSummary(ic)})`));
+      const votesList = el("div", "votes-list");
+      for (const ind of ic.indicators) {
+        const row = el("div", "driver-row");
+        row.title = `${ind.category}: ${ind.reason}`;
+        const right = el("div", "driver-right");
+        const pillCls =
+          ind.vote === "BUY" ? "pill-bull" : ind.vote === "SELL" ? "pill-bear" : "pill-neut";
+        right.append(
+          el("span", "driver-val", ind.valueText),
+          el("span", `driver-pill ${pillCls}`, ind.vote)
+        );
+        row.append(el("span", "driver-name", ind.name), right);
+        votesList.appendChild(row);
+      }
+      techBoxEl.appendChild(votesList);
     }
   } else {
     techBoxEl.classList.add("hidden");

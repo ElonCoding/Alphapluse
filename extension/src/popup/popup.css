@@ -552,3 +552,58 @@ body {
   color: #64748b;
   line-height: 1.35;
 }
+
+.consensus-box {
+  background: rgba(30, 41, 59, 0.55);
+  border: 1px solid rgba(56, 70, 96, 0.5);
+  border-radius: 8px;
+  padding: 6px 8px;
+  margin-bottom: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.consensus-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.consensus-title {
+  font-size: 10px;
+  font-weight: 700;
+  color: #cbd5e1;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+}
+
+.consensus-counts {
+  font-size: 10px;
+  font-weight: 600;
+  color: #94a3b8;
+}
+
+.silver-pill {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 2px 6px;
+  border-radius: 5px;
+  text-align: center;
+}
+
+.votes-hdr {
+  font-size: 10px;
+  font-weight: 700;
+  color: #94a3b8;
+  margin: 8px 0 4px;
+}
+
+.votes-list {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  max-height: 200px;
+  overflow-y: auto;
+}

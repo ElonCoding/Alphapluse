@@ -35,9 +35,55 @@
         </label>
 
         <label class="field-col">
+          <span>Indicator consensus majority threshold (<strong id="majorityVal">50%</strong>)</span>
+          <input id="consensusMajorityRatio" type="range" min="0.45" max="0.85" step="0.05" />
+        </label>
+
+        <label class="field-col">
           <span>Refresh interval (seconds)</span>
           <input id="refreshIntervalSec" type="number" min="10" max="300" step="5" />
         </label>
+
+        <div class="section-divider"></div>
+
+        <div class="ind-header">
+          <div>
+            <h2>Trading Indicators (<span id="active-ind-count">15</span> active)</h2>
+            <p class="hint">
+              If most active indicators show BUY, AlphaPulse predicts BUY (and vice versa for SELL). Includes Silver (SI=F) same-way / inverse correlation.
+            </p>
+          </div>
+          <div class="ind-quick-btns">
+            <button type="button" id="btn-default-15" class="btn-xs">Default 15</button>
+            <button type="button" id="btn-enable-all" class="btn-xs">Enable All</button>
+            <button type="button" id="btn-clear-all" class="btn-xs">Clear</button>
+          </div>
+        </div>
+
+        <div id="builtin-indicators-list" class="ind-grid"></div>
+
+        <div class="section-divider"></div>
+
+        <div class="custom-ind-section">
+          <h2>Custom Indicators (Add as many as you want)</h2>
+          <div class="custom-builder">
+            <input id="custom-name" type="text" placeholder="Optional name (e.g. Fast EMA)" />
+            <select id="custom-type">
+              <option value="ema_cross">EMA Crossover</option>
+              <option value="sma_cross">SMA Crossover</option>
+              <option value="rsi">RSI</option>
+              <option value="cci">CCI</option>
+              <option value="williams_r">Williams %R</option>
+              <option value="roc">Rate of Change (ROC)</option>
+              <option value="bollinger">Bollinger Bands</option>
+              <option value="stochastic">Stochastic</option>
+            </select>
+            <input id="custom-period" type="number" min="2" max="200" value="14" title="Period" />
+            <input id="custom-slow-period" type="number" min="3" max="300" value="28" title="Slow period (for crossovers)" />
+            <button type="button" id="btn-add-custom" class="btn-secondary">+ Add Indicator</button>
+          </div>
+          <div id="custom-indicators-list" class="custom-list"></div>
+        </div>
 
         <div class="actions">
           <button type="submit" class="btn-primary">Save Settings</button>
