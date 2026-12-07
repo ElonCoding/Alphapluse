@@ -16,6 +16,13 @@ const overlay = createOverlay({
   onPositionSave: (pos) => {
     settings.overlayPosition = pos;
     void chrome.storage.local.set({ settings }).catch(() => undefined);
+  },
+  onToggleTech: (showTech) => {
+    settings.showTechnicalDetails = showTech;
+    void chrome.storage.local.set({ settings }).catch(() => undefined);
+  },
+  onOpenOptions: () => {
+    void chrome.runtime.sendMessage({ type: "OPEN_OPTIONS" }).catch(() => undefined);
   }
 });
 
@@ -27,6 +34,7 @@ async function loadSettings(): Promise<void> {
     }
     overlay.setVisible(settings.overlayEnabled);
     overlay.setPosition(settings.overlayPosition);
+    overlay.setTechMode(Boolean(settings.showTechnicalDetails));
   } catch {
     // Ignore storage errors outside extension context
   }
@@ -105,6 +113,12 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     sendResponse({ context: currentContext, forecast: currentForecast });
     return true;
   }
+  if (message?.type === "REFRESH_CHART") {
+    void evaluateCurrentChart(true).then(() => {
+      sendResponse({ context: currentContext, forecast: currentForecast });
+    });
+    return true;
+  }
   if (message?.type === "TOGGLE_OVERLAY") {
     settings.overlayEnabled = Boolean(message.enabled);
     overlay.setVisible(settings.overlayEnabled);
@@ -114,13 +128,39 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   return false;
 });
 
+function samePosition(
+  a: { x: number; y: number } | null,
+  b: { x: number; y: number } | null
+): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return a.x === b.x && a.y === b.y;
+}
+
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area === "local" && changes.settings?.newValue) {
-    settings = { ...DEFAULT_SETTINGS, ...changes.settings.newValue };
-    overlay.setVisible(settings.overlayEnabled);
-    overlay.setPosition(settings.overlayPosition);
-    scheduleRefreshLoop();
-    void evaluateCurrentChart(true);
+    const prev = settings;
+    const next: ExtensionSettings = { ...DEFAULT_SETTINGS, ...changes.settings.newValue };
+    settings = next;
+
+    if (prev.overlayEnabled !== next.overlayEnabled) {
+      overlay.setVisible(next.overlayEnabled);
+    }
+    if (!samePosition(prev.overlayPosition, next.overlayPosition)) {
+      overlay.setPosition(next.overlayPosition);
+    }
+    if (Boolean(prev.showTechnicalDetails) !== Boolean(next.showTechnicalDetails)) {
+      overlay.setTechMode(Boolean(next.showTechnicalDetails));
+    }
+    if (prev.refreshIntervalSec !== next.refreshIntervalSec) {
+      scheduleRefreshLoop();
+    }
+    if (
+      prev.abstainThreshold !== next.abstainThreshold ||
+      prev.preferPublicFeed !== next.preferPublicFeed
+    ) {
+      void evaluateCurrentChart(true);
+    }
   }
 });
 
